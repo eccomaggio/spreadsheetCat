@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>MARC Draft Editor Help</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      font-size: 0.9rem;
+      line-height: 1.45;
+      margin: 0;
+      padding: 1rem;
+      color: #1f2937;
+    }
+    h1 {
+      font-size: 1.1rem;
+      margin-top: 0;
+    }
+    h2 {
+      font-size: 0.95rem;
+      margin-top: 1rem;
+      margin-bottom: 0.25rem;
+    }
+    ul {
+      padding-left: 1.2rem;
+      margin-top: 0.25rem;
+    }
+    li.rule-item {
+      padding: 0.35rem 0.5rem;
+      border-radius: 4px;
+      border-left: 3px solid transparent;
+      margin-bottom: 0.25rem;
+      transition: background-color 150ms ease, border-color 150ms ease;
+    }
+    li.rule-item.active-rule {
+      background-color: #eff6ff;
+      border-left-color: #2563eb;
+    }
+    code {
+      background: #f3f4f6;
+      padding: 0.1rem 0.3rem;
+      border-radius: 3px;
+    }
+  </style>
+</head>
+<body>
+  <h1>MARC Draft Editor Help</h1>
+  <p>Edit one record at a time and step through the draft file.</p>
+
+  <h2>Validation Rules</h2>
+  <ul>
+    <li id="rule-record_id" class="rule-item" data-field="record_id">
+      <code>record_id</code>: Required non-empty identifier.
+    </li>
+    <li id="rule-title_245_a" class="rule-item" data-field="title_245_a">
+      <code>title_245_a</code>: Required non-empty title.
+    </li>
+    <li id="rule-publication_year_264_c" class="rule-item" data-field="publication_year_264_c">
+      <code>publication_year_264_c</code>: Four-digit year (for example, <code>1984</code>).
+    </li>
+    <li id="rule-barcode_852_p" class="rule-item" data-field="barcode_852_p">
+      <code>barcode_852_p</code>: Optional; 9 digits when entered.
+    </li>
+  </ul>
+
+  <h2>Navigation &amp; Saving</h2>
+  <ul>
+    <li>Stepping or jumping validates the current record first.</li>
+    <li>Valid edits save automatically when you move or add a record.</li>
+    <li>Invalid records must be corrected or deleted before moving on.</li>
+  </ul>
+
+  <script>
+    window.addEventListener("message", (event) => {
+      const data = event.data || {};
+      if (data.type !== "focusField") return;
+
+      document.querySelectorAll(".rule-item.active-rule").forEach((el) => {
+        el.classList.remove("active-rule");
+      });
+
+      if (!data.field) return;
+
+      const target = document.querySelector(`.rule-item[data-field="${data.field}"]`);
+      if (target) {
+        target.classList.add("active-rule");
+        target.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+    });
+  </script>
+</body>
+</html>

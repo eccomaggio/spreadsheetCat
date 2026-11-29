@@ -1,4 +1,5 @@
 from typing import Protocol, runtime_checkable
+
 from marc_app.domain.models import FileRecord, UserContext, WorkflowStatus
 
 
