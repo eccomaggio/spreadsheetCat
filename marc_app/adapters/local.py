@@ -1,6 +1,7 @@
-import sqlite3
+import asyncio
 from datetime import UTC, datetime
 from pathlib import Path
+import sqlite3
 
 from marc_app.domain.models import FileRecord, UserContext, WorkflowStatus
 
@@ -23,8 +24,7 @@ class LocalFileStorage:
 
     def _init_db(self) -> None:
         with sqlite3.connect(self._db_path) as conn:
-            conn.execute(
-                """
+            conn.execute("""
                 CREATE TABLE IF NOT EXISTS file_records (
                     file_id TEXT PRIMARY KEY,
                     owner_id TEXT NOT NULL,
@@ -33,14 +33,35 @@ class LocalFileStorage:
                     updated_at TEXT NOT NULL,
                     UNIQUE(owner_id, filename)
                 )
-                """
-            )
+                """)
 
     def _user_path(self, user: UserContext, filename: str) -> Path:
         safe_name = Path(filename).name
-        user_dir = self._root / user.user_id
+        if not safe_name or safe_name != filename or safe_name in {".", ".."}:
+            raise ValueError(f"Invalid filename: {filename!r}")
+
+        user_dir = (self._root / user.user_id).resolve()
+        target = (user_dir / safe_name).resolve()
+        if target.parent != user_dir:
+            raise ValueError(f"Path escapes user directory: {filename!r}")
+
         user_dir.mkdir(parents=True, exist_ok=True)
-        return user_dir / safe_name
+        return target
+
+    def _delete_db_record(self, owner_id: str, filename: str) -> None:
+        with sqlite3.connect(self._db_path) as conn:
+            conn.execute(
+                """
+                DELETE FROM file_records
+                WHERE owner_id = ? AND filename = ?
+                """,
+                (owner_id, filename),
+            )
+
+    async def delete_file(self, user: UserContext, filename: str) -> None:
+        target = self._user_path(user, filename)
+        await asyncio.to_thread(target.unlink, missing_ok=True)
+        await asyncio.to_thread(self._delete_db_record, user.user_id, target.name)
 
     async def list_files(self, user: UserContext) -> list[FileRecord]:
         with sqlite3.connect(self._db_path) as conn:

@@ -31,3 +31,7 @@ class StorageBackend(Protocol):
     ) -> FileRecord:
         """Transition workflow status (e.g., draft -> pending_review -> approved)."""
         ...
+
+    async def delete_file(self, user: UserContext, filename: str) -> None:
+        """Remove a draft file and any associated workflow metadata for the user."""
+    ...
