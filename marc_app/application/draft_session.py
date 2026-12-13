@@ -58,7 +58,8 @@ class DraftEditorSession:
         raw = await storage.read_bytes(user, filename)
         rows = parse_tsv_rows(raw)
         if not rows:
-            rows = [{k: "" for k in FIELDS}]
+            # rows = [{k: "" for k in FIELDS}]
+            rows = [dict.fromkeys(FIELDS, "")]
         return cls(
             user=user, filename=filename, storage=storage, rows=rows, current_idx=0
         )
@@ -102,23 +103,25 @@ class DraftEditorSession:
             )
         if self.has_unsaved_changes:
             await self.save_all()
-        self.rows.append({k: "" for k in FIELDS})
+        # self.rows.append({k: "" for k in FIELDS})
+        self.rows.append(dict.fromkeys(FIELDS, ""))
         self.current_idx = len(self.rows) - 1
         self.has_unsaved_changes = True
         return True, None
 
     async def delete_current_record(self) -> tuple[bool, str | None]:
-        self.rows.pop(self.current_idx)
-        if not self.rows:
-            self.rows.append({k: "" for k in FIELDS})
-            self.current_idx = 0
-            self.has_unsaved_changes = True
-            return False, None
-
-        self.current_idx = min(self.current_idx, len(self.rows) - 1)
-        if not validate_all_rows(self.rows):
-            await self.save_all()
-            return True, f"Saved {self.filename}."
-
+      self.rows.pop(self.current_idx)
+      if not self.rows:
+        # self.rows.append({k: "" for k in FIELDS})
+        self.rows.append(dict.fromkeys(FIELDS, ""))
+        self.current_idx = 0
         self.has_unsaved_changes = True
         return False, None
+
+      self.current_idx = min(self.current_idx, len(self.rows) - 1)
+      if not validate_all_rows(self.rows):
+        await self.save_all()
+        return True, f"Saved {self.filename}."
+
+      self.has_unsaved_changes = True
+      return False, None
