@@ -16,6 +16,7 @@ def register_editor_page(
 ) -> None:
     @ui.page("/editor/{filename}")
     async def editor_page(filename: str) -> None:
+        client = ui.context.client
         user = await user_provider.get_current_user()
         session = await DraftEditorSession.load(
             user=user,
@@ -49,7 +50,7 @@ def register_editor_page(
 
         async def sync_beforeunload_guard() -> None:
             flag = "true" if session.has_unsaved_changes else "false"
-            await ui.run_javascript(f"window.__marcUnsaved = {flag};")
+            await client.run_javascript(f"window.__marcUnsaved = {flag};")
 
         await ui.run_javascript("""
             window.__marcUnsaved = false;
