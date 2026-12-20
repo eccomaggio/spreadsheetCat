@@ -1,5 +1,5 @@
 [project]
-name = "marc-app"
+name = "ssc-app"
 version = "0.1.0"
 description = "Starter NiceGUI + Protocol/Adapter package for MARC21 draft editing and Azure migration"
 requires-python = ">=3.12"
@@ -26,7 +26,7 @@ build-backend = "hatchling.build"
 asyncio_mode = "auto"
 
 [tool.hatch.build.targets.wheel]
-packages = ["marc_app"]
+packages = ["ssc_app"]
 
 [dependency-groups]
 dev = [

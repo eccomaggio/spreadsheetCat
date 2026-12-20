@@ -1,9 +1,9 @@
 from dataclasses import dataclass
 from pydantic import ValidationError
-from marc_app.domain.models import UserContext, WorkflowStatus
-from marc_app.domain.validation import MarcDraftRow
-from marc_app.io.tsv_draft import FIELDS, parse_tsv_rows, serialize_tsv_rows
-from marc_app.ports.storage import StorageBackend
+from ssc_app.domain.models import UserContext, WorkflowStatus
+from ssc_app.domain.validation import MarcDraftRow
+from ssc_app.io.tsv_draft import FIELDS, parse_tsv_rows, serialize_tsv_rows
+from ssc_app.ports.storage import StorageBackend
 
 
 def validate_row(row_data: dict[str, str]) -> dict[str, str]:

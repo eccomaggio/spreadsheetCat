@@ -3,8 +3,8 @@ import sqlite3
 
 import pytest
 
-from marc_app.adapters.local import LocalFileStorage
-from marc_app.domain.models import UserContext, WorkflowStatus
+from ssc_app.adapters.local import LocalFileStorage
+from ssc_app.domain.models import UserContext, WorkflowStatus
 
 
 def _count_file_records(db_path: Path, owner_id: str, filename: str) -> int:

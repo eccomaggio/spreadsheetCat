@@ -1,6 +1,6 @@
 from typing import Protocol, runtime_checkable
 
-from marc_app.domain.models import UserContext
+from ssc_app.domain.models import UserContext
 
 
 @runtime_checkable

@@ -2,10 +2,10 @@ import asyncio
 
 from nicegui import ui
 
-from marc_app.application.draft_session import DraftEditorSession
-from marc_app.io.tsv_draft import FIELD_LABELS, FIELDS
-from marc_app.ports.auth import UserProvider
-from marc_app.ports.storage import StorageBackend
+from ssc_app.application.draft_session import DraftEditorSession
+from ssc_app.io.tsv_draft import FIELD_LABELS, FIELDS
+from ssc_app.ports.auth import UserProvider
+from ssc_app.ports.storage import StorageBackend
 
 SAVE_DEBOUNCE_SECONDS = 0.6
 
@@ -39,7 +39,7 @@ def register_editor_page(
             if open_drawer and not help_drawer.value:
                 help_drawer.show()
             await ui.run_javascript(f"""
-                const frame = document.getElementById("marc-help-frame");
+                const frame = document.getElementById("ssc-help-frame");
                 if (frame && frame.contentWindow) {{
                     frame.contentWindow.postMessage(
                         {{ type: "focusField", field: {field_name!r} }},
@@ -50,14 +50,14 @@ def register_editor_page(
 
         async def sync_beforeunload_guard() -> None:
             flag = "true" if session.has_unsaved_changes else "false"
-            await client.run_javascript(f"window.__marcUnsaved = {flag};")
+            await client.run_javascript(f"window.__sscUnsaved = {flag};")
 
         await ui.run_javascript("""
-            window.__marcUnsaved = false;
-            if (!window.__marcUnloadBound) {
-                window.__marcUnloadBound = true;
+            window.__sscUnsaved = false;
+            if (!window.__sscUnloadBound) {
+                window.__sscUnloadBound = true;
                 window.addEventListener('beforeunload', (e) => {
-                    if (window.__marcUnsaved) {
+                    if (window.__sscUnsaved) {
                         e.preventDefault();
                         e.returnValue = '';
                     }
@@ -76,7 +76,7 @@ def register_editor_page(
                 )
             (
                 ui.element("iframe")
-                .props('id="marc-help-frame" src="/_marc_help/help.htm"')
+                .props('id="ssc-help-frame" src="/_ssc_help/help.htm"')
                 .style("width: 100%; height: calc(100vh - 64px); border: 0;")
             )
 

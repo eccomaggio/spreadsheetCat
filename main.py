@@ -2,10 +2,10 @@ from pathlib import Path
 
 from nicegui import app, ui
 
-from marc_app.adapters.local import LocalFileStorage, LocalUserProvider
-from marc_app.domain.models import UserContext, WorkflowStatus
-from marc_app.ui.editor_page import register_editor_page
-from marc_app.ui.home_page import register_home_page
+from ssc_app.adapters.local import LocalFileStorage, LocalUserProvider
+from ssc_app.domain.models import UserContext, WorkflowStatus
+from ssc_app.ui.editor_page import register_editor_page
+from ssc_app.ui.home_page import register_home_page
 
 SAMPLE_TSV = """record_id	title_245_a	publication_year_264_c	barcode_852_p
 REC001	The Bodleian manuscript catalogue	1984	000123456
@@ -23,7 +23,7 @@ async def bootstrap() -> None:
     )
     user_provider = LocalUserProvider(user=user)
     storage = LocalFileStorage(root_dir=data_root / "files", db_path=db_path)
-    app.add_static_files("/_marc_help", str(Path(__file__).resolve().parent / "marc_app" / "ui"))
+    app.add_static_files("/_ssc_help", str(Path(__file__).resolve().parent / "ssc_app" / "ui"))
 
     existing = await storage.list_files(user)
     if not any(f.filename == "sample_draft.tsv" for f in existing):

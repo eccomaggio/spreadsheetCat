@@ -4,10 +4,10 @@ from urllib.parse import quote
 
 from nicegui import ui
 
-from marc_app.domain.models import FileRecord, UserContext, WorkflowStatus
-from marc_app.io.tsv_draft import serialize_tsv_rows
-from marc_app.ports.auth import UserProvider
-from marc_app.ports.storage import StorageBackend
+from ssc_app.domain.models import FileRecord, UserContext, WorkflowStatus
+from ssc_app.io.tsv_draft import serialize_tsv_rows
+from ssc_app.ports.auth import UserProvider
+from ssc_app.ports.storage import StorageBackend
 
 _SAFE_STEM_RE = re.compile(r"[^A-Za-z0-9_-]+")
 
@@ -34,7 +34,7 @@ def register_home_page(
         existing_names = {rec.filename for rec in files}
         pending_delete_filename: str | None = None
 
-        ui.label(f"MARC Drafts — {user.display_name}").classes("text-h5")
+        ui.label(f"Spreadsheet Drafts — {user.display_name}").classes("text-h5")
 
         with ui.card().classes("w-full max-w-4xl mt-2"):
             ui.label("Create New Draft").classes("text-subtitle1 text-weight-medium")
