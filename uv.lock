@@ -2048,6 +2048,7 @@ source = { editable = "." }
 dependencies = [
     { name = "nicegui" },
     { name = "pydantic" },
+    { name = "pyyaml" },
 ]
 
 [package.optional-dependencies]
@@ -2073,6 +2074,7 @@ requires-dist = [
     { name = "nicegui", specifier = ">=2.0.0" },
     { name = "psycopg", extras = ["binary", "pool"], marker = "extra == 'azure'", specifier = ">=3.2.0" },
     { name = "pydantic", specifier = ">=2.0.0" },
+    { name = "pyyaml", specifier = ">=6.0.4" },
 ]
 provides-extras = ["azure", "dev"]
 

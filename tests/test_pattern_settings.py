@@ -1,0 +1,93 @@
+from pathlib import Path
+
+import pytest
+
+from ssc_app.domain.models import AllPatterns, SessionConfig
+
+PATTERN_DATA_DIR = Path(__file__).resolve().parent.parent / "ssc_app" / "pattern_data"
+
+
+def test_all_patterns_loads_project_pattern_data() -> None:
+    patterns = AllPatterns.from_directory(PATTERN_DATA_DIR)
+
+    assert list(patterns.keys()) == ["artcats", "strachan"]
+    assert "artcats" in patterns
+    assert len(patterns) == 2
+
+    art = patterns["artcats"]
+    assert len(art.gui.columns) == 28
+    assert isinstance(art.gui.columns["barcode"].traits, tuple)
+    assert art.gui.columns[0].name == "sublib"
+    assert art.help_file is not None and art.help_file.name == "artcats_help.html"
+    assert art.combos == {
+        "illustrations": ("None", "Partial", "Full"),
+        "sublib": ("ARTBL", "TAYBL"),
+    }
+    assert art.mandatory_marc_fields["000"] is True
+    assert art.mandatory_marc_fields["008"] is True
+    assert art.mandatory_marc_fields["020"] is False
+    assert art.validation.auto_fill_on_new == {"sublib": "ARTBL"}
+    assert "barcode" in art.validation.required_fields
+
+    strachan = patterns["strachan"]
+    assert len(strachan.gui.columns) == 17
+    assert strachan.help_file is None
+    assert strachan.combos is None
+    assert strachan.mandatory_marc_fields["008"] is True
+    assert strachan.mandatory_marc_fields["033"] is False
+
+
+def test_session_config_from_settings() -> None:
+    patterns = AllPatterns.from_directory(PATTERN_DATA_DIR)
+    art = patterns["artcats"]
+
+    ctx = SessionConfig.from_settings(art)
+
+    assert ctx.settings is art
+    assert ctx.nav_position == art.gui.nav_position
+    assert ctx.help_position == art.gui.help_position
+    assert ctx.records == []
+
+
+def test_all_patterns_supports_underscores_in_pattern_name(tmp_path: Path) -> None:
+    settings_yaml = """\
+pattern:
+  name: rare_books
+  gui:
+    column_count: 2
+    nav_position: bottom
+    help_position: right
+    show_table_view: false
+    enable_marc: true
+    column_info:
+      - [1, 1, 0, 0, line, title, Title, [req]]
+mandatory_marc_fields:
+  "245": true
+"""
+    (tmp_path / "rare_books_settings.yaml").write_text(settings_yaml, encoding="utf-8")
+
+    patterns = AllPatterns.from_directory(tmp_path)
+
+    assert list(patterns.keys()) == ["rare_books"]
+    assert patterns["rare_books"].name == "rare_books"
+
+
+def test_all_patterns_rejects_mismatched_pattern_name(tmp_path: Path) -> None:
+    settings_yaml = """\
+pattern:
+  name: wrong_name
+  gui:
+    column_count: 2
+    nav_position: bottom
+    help_position: right
+    show_table_view: false
+    enable_marc: true
+    column_info:
+      - [1, 1, 0, 0, line, title, Title, [req]]
+"""
+    (tmp_path / "expected_name_settings.yaml").write_text(
+        settings_yaml, encoding="utf-8"
+    )
+
+    with pytest.raises(ValueError, match="Pattern name mismatch"):
+        AllPatterns.from_directory(tmp_path)

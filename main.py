@@ -3,7 +3,7 @@ from pathlib import Path
 from nicegui import app, ui
 
 from ssc_app.adapters.local import LocalFileStorage, LocalUserProvider
-from ssc_app.domain.models import UserContext, WorkflowStatus
+from ssc_app.domain.models import AllPatterns, UserContext, WorkflowStatus
 from ssc_app.ui.editor_page import register_editor_page
 from ssc_app.ui.home_page import register_home_page
 
@@ -23,6 +23,8 @@ async def bootstrap() -> None:
     )
     user_provider = LocalUserProvider(user=user)
     storage = LocalFileStorage(root_dir=data_root / "files", db_path=db_path)
+    pattern_data_dir = Path(__file__).resolve().parent / "ssc_app" / "pattern_data"
+    all_patterns = AllPatterns.from_directory(pattern_data_dir)
     app.add_static_files("/_ssc_help", str(Path(__file__).resolve().parent / "ssc_app" / "ui"))
 
     existing = await storage.list_files(user)
@@ -34,7 +36,11 @@ async def bootstrap() -> None:
             status=WorkflowStatus.DRAFT,
         )
 
-    register_home_page(user_provider=user_provider, storage=storage)
+    register_home_page(
+        user_provider=user_provider,
+        storage=storage,
+        all_patterns=all_patterns,
+    )
     register_editor_page(user_provider=user_provider, storage=storage)
 
 

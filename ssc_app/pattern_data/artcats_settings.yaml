@@ -1,5 +1,5 @@
 pattern:
-  name: art_cats
+  name: artcats
   gui:
     column_count: 6
     nav_position: bottom
@@ -30,7 +30,7 @@ pattern:
       - [2, 3, 7, 0, text, parallel_subtitle, Parallel subtitle (dual language only), []]
       - [2, 3, 7, 3, text, tr_parallel_subtitle, Parallel subtitle transliteration, []]
       - [1, 2, 13, 0, line, country_name, Country of publication, [req]]
-      - [1, 4, 13, 2, line, place, "(State,) City of publication", [req, diagnostic]]
+      - [1, 4, 13, 2, line, place, "(State &) City of publication", [req, diagnostic]]
       - [1, 3, 14, 0, line, publisher, Publisher's name, [req]]
       - [1, 1, 14, 3, line, pub_year, Publication year, [req, clear, validate]]
       - [1, 1, 14, 4, line, copyright, Copyright year, [clear]]
@@ -47,30 +47,28 @@ pattern:
       - [1, 4, 16, 0, line, donation, Donor note, [diagnostic]]
       - [1, 2, 16, 4, line, barcode, Barcode, [req, clear, validate, unique, override, submit]]
 
-mandatory_marc_fields:
-  - 0: True  # Leader
-  - 40: True  # cataloguing source: Oxford (boilerplate)
-  - 336: True  # content type (boilerplate)
-  - 337: True  # media type (boilerplate)
-  - 338: True  # carrier type (boilerplate)
-  - 904: True  # authority Ox Local Record (boilerplate)
-  - 5: True  # timestamp (boilerplate)
-  - 8: True  # pub details
-  - 33: True  # sale date
-  - 245: True  # title
-  - 264: True  # publisher & copyright
-  - 300: True  # physical description
-  - 490: False  # series statement
-  - 876: True  # notes / barcode
-  - 20: False  # isbn
-  - 24: False  # sales code
-  - 41: False  # language if not monolingual
-  - 246: False  # parallel title
-  - 500: False  # general notes
-  - 100: False  # artist
-  - 700: False  # author(s)
-  - 852: False  # call number
+csv_to_marc_mappings: []
 
-files:
-  help_file:  help_art_cats.html
-  combos_data_file: combo_artcats.yaml
+mandatory_marc_fields:
+  "000": True  # Leader
+  "040": True  # cataloguing source: Oxford (boilerplate)
+  "336": True  # content type (boilerplate)
+  "337": True  # media type (boilerplate)
+  "338": True  # carrier type (boilerplate)
+  "904": True  # authority Ox Local Record (boilerplate)
+  "005": True  # timestamp (boilerplate)
+  "008": True  # pub details
+  "033": True  # sale date
+  "245": True  # title
+  "264": True  # publisher & copyright
+  "300": True  # physical description
+  "490": False  # series statement
+  "876": True  # notes / barcode
+  "020": False  # isbn
+  "024": False  # sales code
+  "041": False  # language if not monolingual
+  "246": False  # parallel title
+  "500": False  # general notes
+  "100": False  # artist
+  "700": False  # author(s)
+  "852": False  # call number

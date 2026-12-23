@@ -4,7 +4,7 @@ from urllib.parse import quote
 
 from nicegui import ui
 
-from ssc_app.domain.models import FileRecord, UserContext, WorkflowStatus
+from ssc_app.domain.models import AllPatterns, FileRecord, UserContext, WorkflowStatus
 from ssc_app.io.tsv_draft import serialize_tsv_rows
 from ssc_app.ports.auth import UserProvider
 from ssc_app.ports.storage import StorageBackend
@@ -26,6 +26,7 @@ def _normalize_draft_filename(raw_name: str) -> str:
 def register_home_page(
     user_provider: UserProvider,
     storage: StorageBackend,
+    all_patterns: AllPatterns,
 ) -> None:
     @ui.page("/")
     async def home_page() -> None:

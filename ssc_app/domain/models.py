@@ -1,6 +1,11 @@
+from collections.abc import Iterable, Iterator, Sequence
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
+from pathlib import Path
+from typing import Any, Literal, Self, overload
 
+import yaml
 from pydantic import BaseModel, ConfigDict
 
 
@@ -28,3 +33,251 @@ class FileRecord(BaseModel):
     filename: str
     status: WorkflowStatus = WorkflowStatus.DRAFT
     updated_at: datetime
+
+@dataclass(frozen=True)
+class ColumnInfo:
+    number: int
+    row_span: int
+    col_span: int
+    start_row: int
+    start_col: int
+    widget_type: str
+    name: str
+    title: str
+    traits: tuple[str, ...]
+
+
+class Columns:
+    def __init__(self, rows: Iterable[Sequence[Any]]) -> None:
+        # Column values: row_span, col_span, start_row, start_col, widget-type, name, title, [traits]
+        self._columns = tuple(
+            ColumnInfo(
+                number,
+                values[0],
+                values[1],
+                values[2],
+                values[3],
+                values[4],
+                values[5],
+                values[6],
+                tuple(values[7]),
+            )
+            for number, values in enumerate(rows)
+        )
+        self._by_name = {col.name: col for col in self._columns}
+
+    @overload
+    def __getitem__(self, key: str) -> ColumnInfo: ...
+
+    @overload
+    def __getitem__(self, key: int) -> ColumnInfo: ...
+
+    def __getitem__(self, key: str | int) -> ColumnInfo:
+        if isinstance(key, str):
+            return self._by_name[key]
+        return self._columns[key]
+
+    def __iter__(self) -> Iterator[ColumnInfo]:
+        return iter(self._columns)
+
+    def __len__(self) -> int:
+        return len(self._columns)
+
+
+@dataclass(frozen=True)
+class GuiSettings:
+    column_count: int
+    nav_position: Literal["top", "bottom", "left", "right"]
+    help_position: Literal["left", "right", "bottom"]
+    show_table_view: bool
+    enable_marc: bool
+    columns: Columns
+
+
+@dataclass(frozen=True)
+class ValidationSettings:
+    required_fields: frozenset[str]
+    must_validate: frozenset[str]
+    unique_cols: frozenset[str]
+    override_fieldname: frozenset[str]
+    diagnostic_columns: frozenset[str]
+    auto_submit_on_return: frozenset[str]
+    clear_on_new: frozenset[str]
+    auto_fill_on_new: dict[str, str]
+
+    @classmethod
+    def from_columns(cls, columns: Columns) -> Self:
+        required: set[str] = set()
+        validate: set[str] = set()
+        unique: set[str] = set()
+        override: set[str] = set()
+        diagnostic: set[str] = set()
+        submit: set[str] = set()
+        clear: set[str] = set()
+        auto_fill: dict[str, str] = {}
+
+        for col in columns:
+            for trait in col.traits:
+                if trait == "req":
+                    required.add(col.name)
+                elif trait == "validate":
+                    validate.add(col.name)
+                elif trait == "unique":
+                    unique.add(col.name)
+                elif trait == "override":
+                    override.add(col.name)
+                elif trait == "diagnostic":
+                    diagnostic.add(col.name)
+                elif trait == "submit":
+                    submit.add(col.name)
+                elif trait == "clear":
+                    clear.add(col.name)
+                elif trait.startswith("fill_"):
+                    auto_fill[col.name] = trait.removeprefix("fill_").replace("_", " ")
+
+        return cls(
+            required_fields=frozenset(required),
+            must_validate=frozenset(validate),
+            unique_cols=frozenset(unique),
+            override_fieldname=frozenset(override),
+            diagnostic_columns=frozenset(diagnostic),
+            auto_submit_on_return=frozenset(submit),
+            clear_on_new=frozenset(clear),
+            auto_fill_on_new=auto_fill,
+        )
+
+
+@dataclass(frozen=True)
+class PatternSettings:
+    name: str
+    gui: GuiSettings
+    validation: ValidationSettings
+    csv_to_marc_mappings: list[Any] = field(default_factory=list)
+    mandatory_marc_fields: dict[str, bool] = field(default_factory=dict)
+    help_file: Path | None = None
+    combos: dict[str, tuple[str, ...]] | None = None
+
+    @classmethod
+    def from_yaml(
+        cls,
+        path: Path,
+        *,
+        help_file: Path | None = None,
+        combo_file: Path | None = None,
+    ) -> Self:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+        pattern = raw["pattern"]
+        raw_gui = pattern["gui"]
+        columns = Columns(raw_gui["column_info"])
+
+        gui = GuiSettings(
+            column_count=raw_gui["column_count"],
+            nav_position=raw_gui["nav_position"],
+            help_position=raw_gui["help_position"],
+            show_table_view=raw_gui["show_table_view"],
+            enable_marc=raw_gui["enable_marc"],
+            columns=columns,
+        )
+        validation = ValidationSettings.from_columns(columns)
+
+        raw_marc = raw.get("mandatory_marc_fields", {})
+        mandatory_marc = {
+            str(tag).zfill(3): bool(is_mandatory)
+            for tag, is_mandatory in raw_marc.items()
+        }
+
+        combos: dict[str, tuple[str, ...]] | None = None
+        if combo_file is not None:
+            raw_combos = yaml.safe_load(combo_file.read_text(encoding="utf-8")) or {}
+            combos = {
+                str(col_name): tuple(str(opt) for opt in options)
+                for col_name, options in raw_combos.items()
+            }
+
+        return cls(
+            name=pattern["name"],
+            gui=gui,
+            validation=validation,
+            csv_to_marc_mappings=list(raw.get("csv_to_marc_mappings", [])),
+            mandatory_marc_fields=mandatory_marc,
+            help_file=help_file,
+            combos=combos,
+        )
+
+
+@dataclass(frozen=True)
+class AllPatterns:
+    _patterns: dict[str, PatternSettings]
+
+    def __getitem__(self, name: str) -> PatternSettings:
+        return self._patterns[name]
+
+    def __contains__(self, name: object) -> bool:
+        return name in self._patterns
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._patterns)
+
+    def __len__(self) -> int:
+        return len(self._patterns)
+
+    def keys(self) -> Iterable[str]:
+        return self._patterns.keys()
+
+    def values(self) -> Iterable[PatternSettings]:
+        return self._patterns.values()
+
+    def items(self) -> Iterable[tuple[str, PatternSettings]]:
+        return self._patterns.items()
+
+    @classmethod
+    def from_directory(cls, directory: Path) -> Self:
+        grouped: dict[str, dict[str, Path]] = {}
+
+        for path in sorted(directory.iterdir()):
+            if not path.is_file() or "_" not in path.stem:
+                continue
+            pattern_name, kind = path.stem.rsplit("_", 1)
+            if kind not in {"settings", "help", "combo"}:
+                continue
+            grouped.setdefault(pattern_name, {})[kind] = path
+
+        patterns: dict[str, PatternSettings] = {}
+        for pattern_name, files in grouped.items():
+            settings_path = files.get("settings")
+            if settings_path is None:
+                continue
+            settings = PatternSettings.from_yaml(
+                settings_path,
+                help_file=files.get("help"),
+                combo_file=files.get("combo"),
+            )
+            if settings.name != pattern_name:
+                raise ValueError(
+                    f"Pattern name mismatch in {settings_path.name}: "
+                    f"filename indicates {pattern_name!r}, YAML has {settings.name!r}"
+                )
+            patterns[pattern_name] = settings
+
+        return cls(_patterns=patterns)
+
+
+@dataclass
+class SessionConfig:
+    settings: PatternSettings
+    nav_position: Literal["top", "bottom", "left", "right"]
+    help_position: Literal["left", "right", "bottom"]
+    records: list[dict[str, str]] = field(default_factory=list)
+
+    @classmethod
+    def from_settings(
+        cls,
+        settings: PatternSettings,
+        records: list[dict[str, str]] | None = None,
+    ) -> Self:
+        return cls(
+            settings=settings,
+            nav_position=settings.gui.nav_position,
+            help_position=settings.gui.help_position,
+            records=list(records) if records is not None else [],
+        )
