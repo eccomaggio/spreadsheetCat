@@ -1,0 +1,86 @@
+from io import BytesIO
+from pathlib import Path
+
+import openpyxl
+import pytest
+
+from ssc_app.domain.models import AllPatterns, SessionConfig
+from ssc_app.io.spreadsheet_loader import detect_pattern_name, load_spreadsheet_rows
+
+PATTERN_DATA_DIR = Path(__file__).resolve().parent.parent / "ssc_app" / "pattern_data"
+
+
+def test_load_csv_tsv_and_txt() -> None:
+    csv_bytes = b"col_a,col_b\n1,hello\n2,world\n"
+    headers, records = load_spreadsheet_rows("sample.csv", csv_bytes)
+    assert headers == ["col_a", "col_b"]
+    assert records == [
+        {"col_a": "1", "col_b": "hello"},
+        {"col_a": "2", "col_b": "world"},
+    ]
+
+    tsv_bytes = b"col_a\tcol_b\n1\thello\n"
+    headers, records = load_spreadsheet_rows("sample.tsv", tsv_bytes)
+    assert headers == ["col_a", "col_b"]
+    assert records == [{"col_a": "1", "col_b": "hello"}]
+
+    txt_bytes = b"col_a\tcol_b\n1\tfrom txt\n"
+    headers, records = load_spreadsheet_rows("sample.txt", txt_bytes)
+    assert headers == ["col_a", "col_b"]
+    assert records == [{"col_a": "1", "col_b": "from txt"}]
+
+
+def test_load_xlsx() -> None:
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    assert ws is not None
+    ws.append(["Title", "Year"])
+    ws.append(["Cataloguing Guide", 2026])
+    buf = BytesIO()
+    wb.save(buf)
+
+    headers, records = load_spreadsheet_rows("sample.xlsx", buf.getvalue())
+    assert headers == ["Title", "Year"]
+    assert records == [{"Title": "Cataloguing Guide", "Year": "2026"}]
+
+
+def test_unsupported_extension_raises() -> None:
+    with pytest.raises(ValueError, match="Unsupported file type"):
+        load_spreadsheet_rows("sample.pdf", b"%PDF-1.4")
+
+
+def test_detect_pattern_name_ignores_case_and_extra_spaces() -> None:
+    patterns = AllPatterns.from_directory(PATTERN_DATA_DIR)
+    art = patterns["artcats"]
+
+    headers = [col.title for col in art.gui.columns]
+    # Modify the diagnostic columns with different casing and extra whitespace.
+    for col in art.gui.columns:
+        if col.name in art.validation.diagnostic_columns:
+            headers[col.number] = f"  {col.title.upper().replace(' ', '   ')}  "
+
+    assert detect_pattern_name(headers, patterns) == "artcats"
+
+
+def test_detect_pattern_name_returns_unknown_on_mismatch() -> None:
+    patterns = AllPatterns.from_directory(PATTERN_DATA_DIR)
+    art = patterns["artcats"]
+    headers = [col.title for col in art.gui.columns]
+
+    # Wrong column count
+    assert detect_pattern_name(headers[:-1], patterns) == "unknown"
+
+    # Wrong diagnostic column title
+    bad_headers = list(headers)
+    for col in art.gui.columns:
+        if col.name in art.validation.diagnostic_columns:
+            bad_headers[col.number] = "Something else"
+            break
+    assert detect_pattern_name(bad_headers, patterns) == "unknown"
+
+
+def test_session_config_defaults_to_unknown() -> None:
+    cfg = SessionConfig()
+    assert cfg.pattern_name == "unknown"
+    assert cfg.settings is None
+    assert cfg.records == []

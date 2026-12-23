@@ -264,9 +264,10 @@ class AllPatterns:
 
 @dataclass
 class SessionConfig:
-    settings: PatternSettings
-    nav_position: Literal["top", "bottom", "left", "right"]
-    help_position: Literal["left", "right", "bottom"]
+    pattern_name: str = "unknown"
+    settings: PatternSettings | None = None
+    nav_position: Literal["top", "bottom", "left", "right"] = "bottom"
+    help_position: Literal["left", "right", "bottom"] = "right"
     records: list[dict[str, str]] = field(default_factory=list)
 
     @classmethod
@@ -276,6 +277,7 @@ class SessionConfig:
         records: list[dict[str, str]] | None = None,
     ) -> Self:
         return cls(
+            pattern_name=settings.name,
             settings=settings,
             nav_position=settings.gui.nav_position,
             help_position=settings.gui.help_position,

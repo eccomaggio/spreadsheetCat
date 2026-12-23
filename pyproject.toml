@@ -5,8 +5,10 @@ description = "Starter NiceGUI + Protocol/Adapter package for MARC21 draft editi
 requires-python = ">=3.12"
 dependencies = [
     "nicegui>=2.0.0",
+    "openpyxl>=3.1.5",
     "pydantic>=2.0.0",
     "pyyaml>=6.0.4",
+    "xlrd>=2.0.2",
 ]
 
 [project.optional-dependencies]
