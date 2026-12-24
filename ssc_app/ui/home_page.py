@@ -1,4 +1,5 @@
 import asyncio
+from uuid import uuid4
 
 from nicegui import app, ui
 from nicegui.events import UploadEventArguments
@@ -13,6 +14,7 @@ def register_home_page(
     user_provider: UserProvider,
     storage: StorageBackend,
     all_patterns: AllPatterns,
+    active_sessions: dict[str, SessionConfig],
 ) -> None:
     @ui.page("/")
     async def home_page() -> None:
@@ -35,17 +37,21 @@ def register_home_page(
                     all_patterns[pattern_name],
                     records=records,
                 )
-            else:
-                session_config = SessionConfig(
-                    pattern_name="unknown",
-                    settings=None,
-                    records=records,
-                )
+                session_id = uuid4().hex
+                active_sessions[session_id] = session_config
+                ui.navigate.to(f"/editor/session/{session_id}")
+                return
+
+            session_config = SessionConfig(
+                pattern_name="unknown",
+                settings=None,
+                records=records,
+            )
 
             ui.notify(
                 f"Loaded {len(session_config.records)} record(s) "
                 f"— pattern: {session_config.pattern_name}",
-                type="positive" if pattern_name != "unknown" else "info",
+                type="info",
             )
 
         main_container = ui.column().classes("w-full max-w-2xl mx-auto gap-4 mt-6")
