@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from ssc_app.domain.models import AllPatterns, SessionConfig
+from ssc_app.domain.models import AllPatterns, PatternSettings, SessionConfig
 
 PATTERN_DATA_DIR = Path(__file__).resolve().parent.parent / "ssc_app" / "pattern_data"
 
@@ -91,3 +91,27 @@ pattern:
 
     with pytest.raises(ValueError, match="Pattern name mismatch"):
         AllPatterns.from_directory(tmp_path)
+
+
+def test_for_unknown_columns_computes_grid_layout() -> None:
+    headers = [f"Field {i + 1}" for i in range(8)]
+    settings = PatternSettings.for_unknown_columns(headers)
+
+    assert settings.name == "unknown"
+    assert settings.gui.column_count == 2  # rows (4) == 2 * cols (2)
+    assert len(settings.gui.columns) == 8
+    assert all(col.widget_type == "text" for col in settings.gui.columns)
+    assert settings.gui.columns[0].start_row == 0
+    assert settings.gui.columns[0].start_col == 0
+    assert settings.gui.columns[0].title == "Field 1"
+    assert settings.gui.columns[7].start_row == 3
+    assert settings.gui.columns[7].start_col == 1
+    assert settings.gui.columns[7].title == "Field 8"
+
+    # Larger column count (28 -> 4 grid cols x 7 grid rows)
+    headers_28 = [f"Col {i + 1}" for i in range(28)]
+    settings_28 = PatternSettings.for_unknown_columns(headers_28)
+    assert settings_28.gui.column_count == 4
+    assert settings_28.gui.columns[27].start_row == 6
+    assert settings_28.gui.columns[27].start_col == 3
+

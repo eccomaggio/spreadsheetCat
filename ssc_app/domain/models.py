@@ -2,6 +2,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
+import math
 from pathlib import Path
 from typing import Any, Literal, Self, overload
 
@@ -202,6 +203,39 @@ class PatternSettings:
             mandatory_marc_fields=mandatory_marc,
             help_file=help_file,
             combos=combos,
+        )
+
+    @classmethod
+    def for_unknown_columns(cls, headers: Sequence[str]) -> Self:
+        total = max(1, len(headers))
+        grid_cols = max(1, math.ceil(math.sqrt(total / 2)))
+        rows = [
+            [
+                1,
+                1,
+                idx // grid_cols,
+                idx % grid_cols,
+                "text",
+                f"col_{idx + 1}",
+                header.strip() if header.strip() else f"Column {idx + 1}",
+                (),
+            ]
+            for idx, header in enumerate(headers)
+        ]
+        columns = Columns(rows)
+        gui = GuiSettings(
+            column_count=grid_cols,
+            nav_position="bottom",
+            help_position="right",
+            show_table_view=False,
+            enable_marc=False,
+            columns=columns,
+        )
+        validation = ValidationSettings.from_columns(columns)
+        return cls(
+            name="unknown",
+            gui=gui,
+            validation=validation,
         )
 
 

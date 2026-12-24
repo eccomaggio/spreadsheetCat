@@ -4,7 +4,7 @@ from uuid import uuid4
 from nicegui import app, ui
 from nicegui.events import UploadEventArguments
 
-from ssc_app.domain.models import AllPatterns, SessionConfig, UserContext
+from ssc_app.domain.models import AllPatterns, PatternSettings, SessionConfig, UserContext
 from ssc_app.io.spreadsheet_loader import detect_pattern_name, load_spreadsheet_rows
 from ssc_app.ports.auth import UserProvider
 from ssc_app.ports.storage import StorageBackend
@@ -33,26 +33,17 @@ def register_home_page(
 
             pattern_name = detect_pattern_name(headers, all_patterns)
             if pattern_name != "unknown":
-                session_config = SessionConfig.from_settings(
-                    all_patterns[pattern_name],
-                    records=records,
-                )
-                session_id = uuid4().hex
-                active_sessions[session_id] = session_config
-                ui.navigate.to(f"/editor/session/{session_id}")
-                return
+                settings = all_patterns[pattern_name]
+            else:
+                settings = PatternSettings.for_unknown_columns(headers)
 
-            session_config = SessionConfig(
-                pattern_name="unknown",
-                settings=None,
+            session_config = SessionConfig.from_settings(
+                settings,
                 records=records,
             )
-
-            ui.notify(
-                f"Loaded {len(session_config.records)} record(s) "
-                f"— pattern: {session_config.pattern_name}",
-                type="info",
-            )
+            session_id = uuid4().hex
+            active_sessions[session_id] = session_config
+            ui.navigate.to(f"/editor/session/{session_id}")
 
         main_container = ui.column().classes("w-full max-w-2xl mx-auto gap-4 mt-6")
         with main_container:
@@ -94,11 +85,9 @@ def register_home_page(
                             settings,
                             records=[blank_record],
                         )
-                        ui.notify(
-                            f"Created blank record ({len(blank_record)} columns) "
-                            f"— pattern: {session_config.pattern_name}",
-                            type="positive",
-                        )
+                        session_id = uuid4().hex
+                        active_sessions[session_id] = session_config
+                        ui.navigate.to(f"/editor/session/{session_id}")
 
                     ui.button(
                         "Open Blank File",
@@ -130,18 +119,16 @@ def register_home_page(
                             return
 
                         col_count = int(raw_val)
-                        blank_record = {f"col_{i + 1}": "" for i in range(col_count)}
-                        # TODO: populate settings when custom column PatternSettings spec is defined.
-                        session_config = SessionConfig(
-                            pattern_name="unknown",
-                            settings=None,
+                        headers = [f"Column {i + 1}" for i in range(col_count)]
+                        blank_record = {h: "" for h in headers}
+                        settings = PatternSettings.for_unknown_columns(headers)
+                        session_config = SessionConfig.from_settings(
+                            settings,
                             records=[blank_record],
                         )
-                        ui.notify(
-                            f"Created blank record ({col_count} column(s)) "
-                            f"— pattern: {session_config.pattern_name}",
-                            type="info",
-                        )
+                        session_id = uuid4().hex
+                        active_sessions[session_id] = session_config
+                        ui.navigate.to(f"/editor/session/{session_id}")
 
                     ui.button(
                         "Open New File",
