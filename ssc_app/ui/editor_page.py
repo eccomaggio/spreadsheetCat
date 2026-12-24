@@ -13,15 +13,30 @@ from ssc_app.ports.storage import StorageBackend
 SAVE_DEBOUNCE_SECONDS = 0.6
 
 
-def _get_record_value(record: dict[str, str], col_title: str, col_name: str, col_index: int) -> str:
+def _record_key_for_column(
+    record: dict[str, str], col_title: str, col_name: str, col_index: int
+) -> str | None:
     if col_title in record:
-        return record[col_title]
+        return col_title
     if col_name in record:
-        return record[col_name]
-    values = list(record.values())
-    if col_index < len(values):
-        return values[col_index]
-    return ""
+        return col_name
+    keys = list(record.keys())
+    if col_index < len(keys):
+        return keys[col_index]
+    return None
+
+
+def _get_record_value(
+    record: dict[str, str], col_title: str, col_name: str, col_index: int
+) -> str:
+    key = _record_key_for_column(record, col_title, col_name, col_index)
+    return record[key] if key is not None else ""
+
+
+def _validate_record_stub(record: dict[str, str]) -> tuple[bool, str]:
+    # TODO: Implement record validation rules in a later step.
+    _ = record
+    return True, ""
 
 
 def register_editor_page(
@@ -62,10 +77,46 @@ def register_editor_page(
 
         records = session_config.records
         current_idx = 0
+        draft_record: dict[str, str] | None = None
         is_loading = False
         widgets: dict[str, Any] = {}
         combos = settings.combos or {}
         columns = settings.gui.columns
+        validation = settings.validation
+
+        def active_record() -> dict[str, str] | None:
+            if draft_record is not None:
+                return draft_record
+            if records:
+                return records[current_idx]
+            return None
+
+        def save_current_record(*, notify: bool = False) -> bool:
+            nonlocal draft_record, current_idx
+            rec = active_record()
+            if rec is None:
+                return True
+
+            is_valid, err_msg = _validate_record_stub(rec)
+            if not is_valid:
+                if err_msg:
+                    ui.notify(err_msg, type="warning")
+                return False
+
+            if draft_record is not None:
+                records.append(draft_record)
+                current_idx = len(records) - 1
+                draft_record = None
+                pos_label.set_text(f"Record {current_idx + 1} of {len(records)}")
+
+            if notify:
+                ui.notify(f"Saved record {current_idx + 1} of {len(records)}.", type="positive")
+            return True
+
+        def handle_back_to_home() -> None:
+            if not save_current_record(notify=False):
+                return
+            ui.navigate.to("/")
 
         with ui.column().classes("w-full gap-1 px-2 py-1"):
             with ui.row().classes("w-full items-center justify-between"):
@@ -74,9 +125,9 @@ def register_editor_page(
                 ).classes("text-subtitle1 text-weight-bold")
                 with ui.row().classes("items-center gap-2"):
                     pos_label = ui.label().classes("text-caption text-weight-medium")
-                    ui.button(
-                        "Back to Home", on_click=lambda: ui.navigate.to("/")
-                    ).props("flat dense")
+                    ui.button("Back to Home", on_click=handle_back_to_home).props(
+                        "flat dense"
+                    )
 
             grid_style = (
                 "display: grid; "
@@ -124,13 +175,22 @@ def register_editor_page(
                 nonlocal is_loading
                 is_loading = True
                 try:
-                    if not records:
+                    rec = active_record()
+                    if rec is None:
                         pos_label.set_text("No records")
                         for col in columns:
-                            widgets[col.name].set_value("" if col.widget_type != "combo" else None)
+                            widgets[col.name].set_value(
+                                "" if col.widget_type != "combo" else None
+                            )
                         return
-                    rec = records[current_idx]
-                    pos_label.set_text(f"Record {current_idx + 1} of {len(records)}")
+
+                    if draft_record is not None:
+                        pos_label.set_text(f"New record ({len(records) + 1})")
+                    else:
+                        pos_label.set_text(
+                            f"Record {current_idx + 1} of {len(records)}"
+                        )
+
                     for col in columns:
                         val = _get_record_value(rec, col.title, col.name, col.number)
                         if col.widget_type == "combo":
@@ -140,19 +200,18 @@ def register_editor_page(
                 finally:
                     is_loading = False
 
-            def sync_field_to_record(col_name: str, col_title: str, col_index: int, value: Any) -> None:
-                if is_loading or not records:
+            def sync_field_to_record(
+                col_name: str, col_title: str, col_index: int, value: Any
+            ) -> None:
+                if is_loading:
                     return
-                rec = records[current_idx]
+                rec = active_record()
+                if rec is None:
+                    return
                 text = "" if value is None else str(value)
-                if col_title in rec:
-                    rec[col_title] = text
-                elif col_name in rec:
-                    rec[col_name] = text
-                else:
-                    keys = list(rec.keys())
-                    if col_index < len(keys):
-                        rec[keys[col_index]] = text
+                key = _record_key_for_column(rec, col_title, col_name, col_index)
+                if key is not None:
+                    rec[key] = text
 
             for col in columns:
                 widgets[col.name].on_value_change(
@@ -163,9 +222,36 @@ def register_editor_page(
 
             def go_to(target_idx: int) -> None:
                 nonlocal current_idx
+                if not save_current_record(notify=False):
+                    return
                 if not records:
                     return
                 current_idx = max(0, min(len(records) - 1, target_idx))
+                load_record()
+
+            def on_new_record() -> None:
+                nonlocal draft_record
+                if not save_current_record(notify=False):
+                    return
+
+                base_rec = active_record()
+                if base_rec is not None:
+                    new_rec = dict(base_rec)
+                else:
+                    new_rec = {col.title: "" for col in columns}
+
+                for col in columns:
+                    key = _record_key_for_column(
+                        new_rec, col.title, col.name, col.number
+                    )
+                    if key is None:
+                        continue
+                    if col.name in validation.clear_on_new:
+                        new_rec[key] = ""
+                    if col.name in validation.auto_fill_on_new:
+                        new_rec[key] = validation.auto_fill_on_new[col.name]
+
+                draft_record = new_rec
                 load_record()
 
             with ui.row().classes("gap-1 mt-1"):
@@ -173,12 +259,16 @@ def register_editor_page(
                 ui.button("Previous", on_click=lambda: go_to(current_idx - 1)).props(
                     "outline dense"
                 )
+                ui.button("New", on_click=on_new_record).props("color=primary dense")
                 ui.button("Next", on_click=lambda: go_to(current_idx + 1)).props(
                     "outline dense"
                 )
                 ui.button("Last", on_click=lambda: go_to(len(records) - 1)).props(
                     "outline dense"
                 )
+                ui.button(
+                    "Save", on_click=lambda: save_current_record(notify=True)
+                ).props("color=positive dense")
 
             load_record()
 
