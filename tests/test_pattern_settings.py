@@ -33,6 +33,7 @@ def test_all_patterns_loads_project_pattern_data() -> None:
     assert art.mandatory_marc_fields["020"] is False
     assert art.validation.auto_fill_on_new == {"sublib": "ARTBL"}
     assert "barcode" in art.validation.required_fields
+    assert art.validation.special_functions == {"sale_dates": ("send_to_pub_year",)}
     assert all("validate" not in col.traits for col in art.gui.columns)
     assert art.validation.field_rules == {
         "isbn": FieldValidationRule(kind="isbn"),

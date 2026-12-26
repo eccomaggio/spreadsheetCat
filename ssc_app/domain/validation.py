@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime
 import re
 
@@ -156,6 +156,70 @@ def format_date_hint(value: str, rule: FieldValidationRule) -> str | None:
     except ValueError:
         return None
     return f"{_ordinal_day(dt.day)} {dt.strftime('%B')}, {dt.year}"
+
+
+SpecialFieldFn = Callable[[str, Mapping[str, str], ValidationSettings], dict[str, str]]
+
+
+def send_to_pub_year(
+    source_col: str,
+    record: Mapping[str, str],
+    settings: ValidationSettings,
+) -> dict[str, str]:
+    if (record.get("pub_year") or "").strip():
+        return {}
+    source_val = (record.get(source_col) or "").strip()
+    if not source_val:
+        return {}
+    rule = settings.field_rules.get(source_col)
+    if rule is not None and validate_field_value(source_val, rule) is not None:
+        return {}
+    first_token = (
+        _MULTI_SPLIT_RE.split(source_val)[0]
+        if rule is not None and rule.multi
+        else source_val
+    )
+    if rule is not None and rule.unsure:
+        first_token = re.sub(r"[?\s]+", "", first_token)
+    if len(first_token) >= 4 and first_token[:4].isdigit():
+        return {"pub_year": first_token[:4]}
+    return {}
+
+
+SPECIAL_FIELD_FUNCTIONS: dict[str, SpecialFieldFn] = {
+    "send_to_pub_year": send_to_pub_year,
+}
+
+
+def apply_special_functions(
+    record: dict[str, str],
+    settings: ValidationSettings,
+    *,
+    source_field: str | None = None,
+) -> dict[str, str]:
+    changed: dict[str, str] = {}
+    if not settings.special_functions:
+        return changed
+
+    if source_field is not None:
+        if source_field not in settings.special_functions:
+            return changed
+        field_names: tuple[str, ...] = (source_field,)
+    else:
+        field_names = tuple(settings.special_functions)
+
+    for col_name in field_names:
+        for fn_name in settings.special_functions[col_name]:
+            fn = SPECIAL_FIELD_FUNCTIONS.get(fn_name)
+            if fn is None:
+                raise ValueError(f"Unknown special validation function: {fn_name!r}")
+            updates = fn(col_name, record, settings)
+            for target_col, new_val in updates.items():
+                if new_val != record.get(target_col, ""):
+                    record[target_col] = new_val
+                    changed[target_col] = new_val
+
+    return changed
 
 
 class MarcDraftRow(BaseModel):

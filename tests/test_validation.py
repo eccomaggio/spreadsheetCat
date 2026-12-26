@@ -9,6 +9,7 @@ from ssc_app.domain.models import (
     ValidationSettings,
 )
 from ssc_app.domain.validation import (
+    apply_special_functions,
     format_date_hint,
     validate_field_value,
     validate_record,
@@ -179,3 +180,29 @@ def test_format_date_hint(value: str, multi: bool, expected: str | None) -> None
 
 def test_format_date_hint_ignores_non_date_rules() -> None:
     assert format_date_hint("2026", FieldValidationRule(kind="year")) is None
+
+
+def test_apply_special_functions_send_to_pub_year() -> None:
+    art = AllPatterns.from_directory(PATTERN_DATA_DIR)["artcats"]
+
+    # Empty pub_year + valid multi sale_dates -> inserts first date's year into pub_year
+    rec = {"pub_year": "", "sale_dates": "20261226, 20270105"}
+    changed = apply_special_functions(rec, art.validation, source_field="sale_dates")
+    assert changed == {"pub_year": "2026"}
+    assert rec["pub_year"] == "2026"
+
+    # Non-empty pub_year -> left untouched
+    rec_filled = {"pub_year": "2025", "sale_dates": "20261226"}
+    assert (
+        apply_special_functions(rec_filled, art.validation, source_field="sale_dates")
+        == {}
+    )
+    assert rec_filled["pub_year"] == "2025"
+
+    # Invalid sale_dates -> pub_year left untouched
+    rec_invalid = {"pub_year": "", "sale_dates": "20261399"}
+    assert (
+        apply_special_functions(rec_invalid, art.validation, source_field="sale_dates")
+        == {}
+    )
+    assert rec_invalid["pub_year"] == ""

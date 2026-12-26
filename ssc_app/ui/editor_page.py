@@ -7,6 +7,7 @@ from nicegui import ui
 from ssc_app.application.draft_session import DraftEditorSession
 from ssc_app.domain.models import AllPatterns, SessionConfig
 from ssc_app.domain.validation import (
+    apply_special_functions,
     format_date_hint,
     validate_field_value,
     validate_record,
@@ -134,6 +135,7 @@ def register_editor_page(
                 col_name in validation.required_fields
                 or col_name in validation.field_rules
                 or col_name in validation.unique_cols
+                or col_name in validation.special_functions
             )
 
         def update_field_bg(col_name: str, val: str) -> None:
@@ -172,6 +174,34 @@ def register_editor_page(
                 if i != current_idx
             ]
 
+        def _sync_special_changes(
+            rec: dict[str, str], changed: dict[str, str]
+        ) -> None:
+            nonlocal is_loading
+            if not changed:
+                return
+            prev_loading = is_loading
+            is_loading = True
+            try:
+                for changed_col_name, new_val in changed.items():
+                    col_info = columns[changed_col_name]
+                    key = _record_key_for_column(
+                        rec, col_info.title, col_info.name, col_info.number
+                    )
+                    if key is not None:
+                        rec[key] = new_val
+                    if col_info.widget_type == "combo":
+                        widgets[changed_col_name].set_value(
+                            new_val if new_val != "" else None
+                        )
+                    else:
+                        widgets[changed_col_name].set_value(new_val)
+                    update_field_bg(changed_col_name, new_val)
+                    field_errors.pop(changed_col_name, None)
+                    _set_widget_error(widgets[changed_col_name], None)
+            finally:
+                is_loading = prev_loading
+
         def validate_single_field(
             col_name: str, col_title: str, col_index: int
         ) -> str | None:
@@ -180,6 +210,13 @@ def register_editor_page(
                 field_errors.pop(col_name, None)
                 _set_widget_error(widgets[col_name], None)
                 return None
+
+            if col_name in validation.special_functions:
+                mapped = map_record_by_name(rec)
+                changed = apply_special_functions(
+                    mapped, validation, source_field=col_name
+                )
+                _sync_special_changes(rec, changed)
 
             val = _get_record_value(rec, col_title, col_name, col_index).strip()
             err: str | None = None
@@ -223,6 +260,8 @@ def register_editor_page(
 
             cancel_all_validation_tasks()
             mapped_record = map_record_by_name(rec)
+            changed = apply_special_functions(mapped_record, validation)
+            _sync_special_changes(rec, changed)
             errors = validate_record(mapped_record, validation)
             unique_errors = validate_unique_fields(
                 mapped_record, other_mapped_records(), validation.unique_cols

@@ -116,6 +116,7 @@ class ValidationSettings:
     auto_submit_on_return: frozenset[str]
     clear_on_new: frozenset[str]
     auto_fill_on_new: dict[str, str]
+    special_functions: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
     @classmethod
     def from_columns(cls, columns: Columns) -> Self:
@@ -127,9 +128,11 @@ class ValidationSettings:
         submit: set[str] = set()
         clear: set[str] = set()
         auto_fill: dict[str, str] = {}
+        special_functions: dict[str, tuple[str, ...]] = {}
 
         for col in columns:
             kinds: list[ValidationKind] = []
+            fn_names: list[str] = []
             multi = False
             unsure = False
             for trait in col.traits:
@@ -147,6 +150,13 @@ class ValidationSettings:
                     clear.add(col.name)
                 elif trait.startswith("fill_"):
                     auto_fill[col.name] = trait.removeprefix("fill_").replace("_", " ")
+                elif trait.startswith("fn_"):
+                    fn_name = trait.removeprefix("fn_")
+                    if not fn_name:
+                        raise ValueError(
+                            f"Column {col.name!r} has an empty 'fn_' trait"
+                        )
+                    fn_names.append(fn_name)
                 elif trait in VALIDATION_KINDS:
                     kinds.append(cast(ValidationKind, trait))
                 elif trait == "multi":
@@ -168,6 +178,8 @@ class ValidationSettings:
                     multi=multi,
                     unsure=unsure,
                 )
+            if fn_names:
+                special_functions[col.name] = tuple(fn_names)
 
         return cls(
             required_fields=frozenset(required),
@@ -178,6 +190,7 @@ class ValidationSettings:
             auto_submit_on_return=frozenset(submit),
             clear_on_new=frozenset(clear),
             auto_fill_on_new=auto_fill,
+            special_functions=special_functions,
         )
 
 
