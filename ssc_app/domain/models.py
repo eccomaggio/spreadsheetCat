@@ -4,7 +4,7 @@ from datetime import datetime
 from enum import StrEnum
 import math
 from pathlib import Path
-from typing import Any, Literal, Self, overload
+from typing import Any, Literal, Self, cast, overload
 
 import yaml
 from pydantic import BaseModel, ConfigDict
@@ -95,10 +95,21 @@ class GuiSettings:
     columns: Columns
 
 
+ValidationKind = Literal["isbn", "barcode", "year", "date", "int"]
+VALIDATION_KINDS: frozenset[str] = frozenset({"isbn", "barcode", "year", "date", "int"})
+
+
+@dataclass(frozen=True)
+class FieldValidationRule:
+    kind: ValidationKind
+    multi: bool = False
+    unsure: bool = False
+
+
 @dataclass(frozen=True)
 class ValidationSettings:
     required_fields: frozenset[str]
-    must_validate: frozenset[str]
+    field_rules: dict[str, FieldValidationRule]
     unique_cols: frozenset[str]
     override_fieldname: frozenset[str]
     diagnostic_columns: frozenset[str]
@@ -109,7 +120,7 @@ class ValidationSettings:
     @classmethod
     def from_columns(cls, columns: Columns) -> Self:
         required: set[str] = set()
-        validate: set[str] = set()
+        field_rules: dict[str, FieldValidationRule] = {}
         unique: set[str] = set()
         override: set[str] = set()
         diagnostic: set[str] = set()
@@ -118,11 +129,12 @@ class ValidationSettings:
         auto_fill: dict[str, str] = {}
 
         for col in columns:
+            kinds: list[ValidationKind] = []
+            multi = False
+            unsure = False
             for trait in col.traits:
                 if trait == "req":
                     required.add(col.name)
-                elif trait == "validate":
-                    validate.add(col.name)
                 elif trait == "unique":
                     unique.add(col.name)
                 elif trait == "override":
@@ -135,10 +147,31 @@ class ValidationSettings:
                     clear.add(col.name)
                 elif trait.startswith("fill_"):
                     auto_fill[col.name] = trait.removeprefix("fill_").replace("_", " ")
+                elif trait in VALIDATION_KINDS:
+                    kinds.append(cast(ValidationKind, trait))
+                elif trait == "multi":
+                    multi = True
+                elif trait == "unsure":
+                    unsure = True
+
+            if len(kinds) > 1:
+                raise ValueError(
+                    f"Column {col.name!r} has multiple validation types: {kinds}"
+                )
+            if (multi or unsure) and not kinds:
+                raise ValueError(
+                    f"Column {col.name!r} has 'multi'/'unsure' without a validation type"
+                )
+            if kinds:
+                field_rules[col.name] = FieldValidationRule(
+                    kind=kinds[0],
+                    multi=multi,
+                    unsure=unsure,
+                )
 
         return cls(
             required_fields=frozenset(required),
-            must_validate=frozenset(validate),
+            field_rules=field_rules,
             unique_cols=frozenset(unique),
             override_fieldname=frozenset(override),
             diagnostic_columns=frozenset(diagnostic),

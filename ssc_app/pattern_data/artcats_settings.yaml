@@ -10,8 +10,10 @@ pattern:
     # row_span, col_span, start_row, start_col, widget-type, name, title, [traits]
     # Characteristics:
     # req = validation.required_fields
-    # validate = validation.must_validate
-    # unique = validation.ensure_these_cols_have_unique_values
+    # isbn | barcode | year | date | int = validation.field_rules (format validation)
+    # multi = allow multiple values separated by spaces, ', ', or '/'
+    # unsure = allow '?' and spaces for uncertain values
+    # unique = validation.unique_cols
     # override = validation.override_fieldname
     # submit = gui.auto_submit_on_return
     # clear = gui.clear_on_new
@@ -20,7 +22,7 @@ pattern:
     # fill_text (fill_ + fill_text_in_snake_case) = gui.auto_fill_on_new (name : "fill text in snake case")
       - [1, 2, 0, 0, combo, sublib, Library, [fill_ARTBL]]
       - [1, 2, 0, 2, line, langs, language of resource, [req]]
-      - [1, 2, 0, 4, line, isbn, ISBN, [validate]]
+      - [1, 2, 0, 4, line, isbn, ISBN, [isbn]]
       - [2, 3, 1, 0, text, title, Title, [req]]
       - [2, 3, 1, 3, text, tr_title, Title transliteration, []]
       - [2, 3, 3, 0, text, subtitle, Subtitle, []]
@@ -32,20 +34,20 @@ pattern:
       - [1, 2, 13, 0, line, country_name, Country of publication, [req]]
       - [1, 4, 13, 2, line, place, "(State &) City of publication", [req]]
       - [1, 3, 14, 0, line, publisher, Publisher's name, [req]]
-      - [1, 1, 14, 3, line, pub_year, Publication year, [req, clear, validate]]
-      - [1, 1, 14, 4, line, copyright, Copyright year, [clear]]
-      - [1, 1, 15, 1, line, pagination, Pages, [req, clear]]
-      - [1, 1, 15, 0, line, size, Height, [req]]
+      - [1, 1, 14, 3, line, pub_year, Publication year, [req, clear, year, unsure]]
+      - [1, 1, 14, 4, line, copyright, Copyright year, [clear, year, unsure]]
+      - [1, 1, 15, 1, line, pagination, Pages, [req, clear, int, unsure]]
+      - [1, 1, 15, 0, line, size, Height, [req, int]]
       - [1, 1, 14, 5, combo, illustrations, Illustrations, [req]]
       - [1, 3, 12, 0, line, series_title, Series title, []]
       - [1, 2, 12, 3, line, series_enum, Series enumeration, []]
       - [1, 1, 12, 5, line, volume, Volume, []]
       - [3, 3, 9, 0, text, notes, Note, []]
       - [1, 2, 15, 2, line, sales_code, Sale code, [clear]]
-      - [1, 2, 15, 4, line, sale_dates, Date of auction, [diagnostic, clear]]
+      - [1, 2, 15, 4, line, sale_dates, Date of auction, [diagnostic, clear, date, multi]]
       - [3, 3, 9, 3, text, hol_notes, HOL notes, []]
       - [1, 4, 16, 0, line, donation, Donor note, [diagnostic]]
-      - [1, 2, 16, 4, line, barcode, Barcode, [req, clear, validate, unique, override, submit]]
+      - [1, 2, 16, 4, line, barcode, Barcode, [req, clear, unique, override, submit, barcode]]
 
 csv_to_marc_mappings: []
 

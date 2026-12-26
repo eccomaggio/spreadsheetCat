@@ -1,0 +1,25 @@
+# ssc-app Project Rules
+
+## 1. App Purpose
+- MARC21 draft editing and Azure migration web app (`ssc-app`, Python 3.12+).
+
+## 2. Stack
+- Core: NiceGUI (`>=2.0.0`), Pydantic v2 (`>=2.0.0`), OpenPyXL, xlrd, PyYAML.
+- Optional Azure: `azure-identity`, `azure-storage-blob`, `psycopg[binary,pool]`.
+- Tooling: `uv` package manager, Mypy (`mypy>=1.11.0`), Pytest (`asyncio_mode = "auto"`).
+
+## 3. Architecture & Folders
+- `ssc_app/ports/`: Protocol interfaces (`auth.py`, `storage.py`).
+- `ssc_app/adapters/`: Storage/auth implementations (`local.py`, `azure.py`).
+- `ssc_app/domain/`: Pydantic v2 models (`models.py`) and validation (`validation.py`).
+- `ssc_app/application/`: App/session orchestration (`draft_session.py`).
+- `ssc_app/io/`: Spreadsheet/TSV I/O (`spreadsheet_loader.py`, `tsv_draft.py`).
+- `ssc_app/ui/`: NiceGUI pages & assets (`home_page.py`, `editor_page.py`, `help.htm`).
+- `ssc_app/pattern_data/`: YAML pattern settings and HTML help data.
+- `tests/`: Pytest suite (`test_local_storage_delete.py`, `test_pattern_settings.py`, `test_spreadsheet_loader.py`).
+
+## 4. Coding Rules
+- Enforce strict type hints (keep code `mypy`-clean).
+- Use Pydantic v2 syntax (`model_validate`, `model_dump`).
+- Prefer async-first patterns where appropriate (ports/adapters, NiceGUI handlers, async tests).
+- Keep edits minimal, focused, and consistent with existing patterns.

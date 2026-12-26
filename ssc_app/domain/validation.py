@@ -1,6 +1,135 @@
+from collections.abc import Iterable, Mapping, Sequence
+from datetime import datetime
 import re
 
 from pydantic import BaseModel, ConfigDict, field_validator
+
+from ssc_app.domain.models import (
+    FieldValidationRule,
+    ValidationKind,
+    ValidationSettings,
+)
+
+_ISBN_RE = re.compile(r"(?:\d{9}[\dXx]|\d{13})")
+_BARCODE_RE = re.compile(r"[367]\d{8}")
+_YEAR_RE = re.compile(r"\d{4}")
+_DATE_RE = re.compile(r"\d{8}")
+_INT_RE = re.compile(r"-?\d+")
+_MULTI_SPLIT_RE = re.compile(r"\s*,\s*|\s*/\s*|\s+")
+
+
+def _validate_single_token(
+    token: str, kind: ValidationKind, *, unsure: bool
+) -> str | None:
+    candidate = re.sub(r"[?\s]+", "", token) if unsure else token
+    if not candidate:
+        return f"Invalid {kind} value."
+
+    if kind == "isbn":
+        normalized = candidate.replace("-", "")
+        if not _ISBN_RE.fullmatch(normalized):
+            return "ISBN must be 10 or 13 digits."
+        return None
+
+    if kind == "barcode":
+        if not _BARCODE_RE.fullmatch(candidate):
+            return "Barcode must be 9 digits beginning with 3, 6, or 7."
+        return None
+
+    if kind == "year":
+        if not _YEAR_RE.fullmatch(candidate):
+            return "Year must be 4 digits (YYYY)."
+        return None
+
+    if kind == "date":
+        if not _DATE_RE.fullmatch(candidate):
+            return "Date must be in YYYYMMDD format."
+        try:
+            datetime.strptime(candidate, "%Y%m%d")
+        except ValueError:
+            return "Date must be a valid YYYYMMDD calendar date."
+        return None
+
+    if kind == "int":
+        if not _INT_RE.fullmatch(candidate):
+            return "Value must be an integer."
+        return None
+
+    return None
+
+
+def validate_field_value(value: str, rule: FieldValidationRule) -> str | None:
+    stripped = value.strip()
+    if not stripped:
+        return None
+
+    if rule.multi:
+        tokens = _MULTI_SPLIT_RE.split(stripped)
+        for token in tokens:
+            if not token:
+                return f"Invalid {rule.kind} list formatting."
+            if err := _validate_single_token(token, rule.kind, unsure=rule.unsure):
+                return err
+        return None
+
+    return _validate_single_token(stripped, rule.kind, unsure=rule.unsure)
+
+
+def validate_record(
+    record: Mapping[str, str], settings: ValidationSettings
+) -> dict[str, str]:
+    errors: dict[str, str] = {}
+
+    for field_name in settings.required_fields:
+        value = (record.get(field_name) or "").strip()
+        if not value:
+            errors[field_name] = "This field is required."
+
+    for field_name, rule in settings.field_rules.items():
+        if field_name in errors:
+            continue
+        value = (record.get(field_name) or "").strip()
+        if not value:
+            continue
+        if err := validate_field_value(value, rule):
+            errors[field_name] = err
+
+    return errors
+
+
+def validate_records(
+    records: Sequence[Mapping[str, str]], settings: ValidationSettings
+) -> dict[int, dict[str, str]]:
+    return {
+        idx: row_errs
+        for idx, row_data in enumerate(records)
+        if (row_errs := validate_record(row_data, settings))
+    }
+
+
+def validate_unique_fields(
+    record: Mapping[str, str],
+    other_records: Iterable[Mapping[str, str]],
+    unique_cols: Iterable[str],
+) -> dict[str, str]:
+    errors: dict[str, str] = {}
+    unique_list = tuple(unique_cols)
+    if not unique_list:
+        return errors
+
+    seen_by_col: dict[str, set[str]] = {col: set() for col in unique_list}
+    for other in other_records:
+        for col in unique_list:
+            other_val = (other.get(col) or "").strip()
+            if other_val:
+                seen_by_col[col].add(other_val)
+
+    for col in unique_list:
+        val = (record.get(col) or "").strip()
+        if val and val in seen_by_col[col]:
+            errors[col] = "Duplicate value; must be unique across records."
+
+    return errors
 
 
 class MarcDraftRow(BaseModel):
@@ -35,6 +164,8 @@ class MarcDraftRow(BaseModel):
     @field_validator("barcode_852_p")
     @classmethod
     def check_barcode(cls, v: str) -> str:
-        if v and not re.fullmatch(r"\d{9}", v):
-            raise ValueError("852 $p barcode must be 9 digits when provided.")
+        if v and not re.fullmatch(r"[367]\d{8}", v):
+            raise ValueError(
+                "852 $p barcode must be 9 digits beginning with 3, 6, or 7 when provided."
+            )
         return v

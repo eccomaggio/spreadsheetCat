@@ -6,11 +6,17 @@ from nicegui import ui
 
 from ssc_app.application.draft_session import DraftEditorSession
 from ssc_app.domain.models import AllPatterns, SessionConfig
+from ssc_app.domain.validation import (
+    validate_field_value,
+    validate_record,
+    validate_unique_fields,
+)
 from ssc_app.io.tsv_draft import FIELD_LABELS, FIELDS
 from ssc_app.ports.auth import UserProvider
 from ssc_app.ports.storage import StorageBackend
 
 SAVE_DEBOUNCE_SECONDS = 0.6
+VALIDATION_DEBOUNCE_SECONDS = 0.5
 
 
 def _record_key_for_column(
@@ -33,10 +39,12 @@ def _get_record_value(
     return record[key] if key is not None else ""
 
 
-def _validate_record_stub(record: dict[str, str]) -> tuple[bool, str]:
-    # TODO: Implement record validation rules in a later step.
-    _ = record
-    return True, ""
+def _set_widget_error(widget: Any, error_msg: str | None) -> None:
+    if error_msg:
+        safe_msg = error_msg.replace('"', "'")
+        widget.props(f'error error-message="{safe_msg}"')
+    else:
+        widget.props(remove="error error-message")
 
 
 def register_editor_page(
@@ -80,9 +88,64 @@ def register_editor_page(
         draft_record: dict[str, str] | None = None
         is_loading = False
         widgets: dict[str, Any] = {}
+        field_errors: dict[str, str] = {}
+        pending_validation_tasks: dict[str, asyncio.Task[None]] = {}
         combos = settings.combos or {}
         columns = settings.gui.columns
         validation = settings.validation
+
+        def cancel_field_validation(col_name: str) -> None:
+            task = pending_validation_tasks.pop(col_name, None)
+            if task is not None and not task.done():
+                task.cancel()
+
+        def cancel_all_validation_tasks() -> None:
+            for col_name in list(pending_validation_tasks):
+                cancel_field_validation(col_name)
+
+        def map_record_by_name(rec: dict[str, str]) -> dict[str, str]:
+            return {
+                col.name: _get_record_value(rec, col.title, col.name, col.number)
+                for col in columns
+            }
+
+        def other_mapped_records() -> list[dict[str, str]]:
+            if draft_record is not None:
+                return [map_record_by_name(r) for r in records]
+            return [
+                map_record_by_name(r)
+                for i, r in enumerate(records)
+                if i != current_idx
+            ]
+
+        def validate_single_field(
+            col_name: str, col_title: str, col_index: int
+        ) -> str | None:
+            rec = active_record()
+            if rec is None:
+                field_errors.pop(col_name, None)
+                _set_widget_error(widgets[col_name], None)
+                return None
+
+            val = _get_record_value(rec, col_title, col_name, col_index).strip()
+            err: str | None = None
+            if col_name in validation.required_fields and not val:
+                err = "This field is required."
+            elif val and col_name in validation.field_rules:
+                err = validate_field_value(val, validation.field_rules[col_name])
+
+            if err is None and val and col_name in validation.unique_cols:
+                unique_errs = validate_unique_fields(
+                    {col_name: val}, other_mapped_records(), (col_name,)
+                )
+                err = unique_errs.get(col_name)
+
+            if err:
+                field_errors[col_name] = err
+            else:
+                field_errors.pop(col_name, None)
+            _set_widget_error(widgets[col_name], err)
+            return err
 
         def active_record() -> dict[str, str] | None:
             if draft_record is not None:
@@ -97,10 +160,26 @@ def register_editor_page(
             if rec is None:
                 return True
 
-            is_valid, err_msg = _validate_record_stub(rec)
-            if not is_valid:
-                if err_msg:
-                    ui.notify(err_msg, type="warning")
+            cancel_all_validation_tasks()
+            mapped_record = map_record_by_name(rec)
+            errors = validate_record(mapped_record, validation)
+            unique_errors = validate_unique_fields(
+                mapped_record, other_mapped_records(), validation.unique_cols
+            )
+            for col_name, msg in unique_errors.items():
+                errors.setdefault(col_name, msg)
+
+            field_errors.clear()
+            field_errors.update(errors)
+            for col in columns:
+                _set_widget_error(widgets[col.name], errors.get(col.name))
+
+            if errors:
+                first_col = next(iter(errors))
+                ui.notify(
+                    f"{columns[first_col].title}: {errors[first_col]}",
+                    type="warning",
+                )
                 return False
 
             if draft_record is not None:
@@ -144,12 +223,17 @@ def register_editor_page(
                         "min-width: 0;"
                     )
                     with ui.element("div").style(cell_style):
+                        label = (
+                            f"* {col.title}"
+                            if col.name in validation.required_fields
+                            else col.title
+                        )
                         if col.widget_type == "combo":
                             options = list(combos.get(col.name, ()))
                             widget: Any = (
                                 ui.select(
                                     options=options,
-                                    label=col.title,
+                                    label=label,
                                     clearable=True,
                                     new_value_mode="add-unique",
                                 )
@@ -159,13 +243,13 @@ def register_editor_page(
                         elif col.widget_type == "text":
                             rows = max(2, col.row_span * 2)
                             widget = (
-                                ui.textarea(label=col.title)
+                                ui.textarea(label=label)
                                 .props(f'dense outlined rows="{rows}"')
                                 .classes("w-full h-full")
                             )
                         else:
                             widget = (
-                                ui.input(label=col.title)
+                                ui.input(label=label)
                                 .props("dense outlined")
                                 .classes("w-full")
                             )
@@ -174,6 +258,8 @@ def register_editor_page(
             def load_record() -> None:
                 nonlocal is_loading
                 is_loading = True
+                cancel_all_validation_tasks()
+                field_errors.clear()
                 try:
                     rec = active_record()
                     if rec is None:
@@ -182,6 +268,7 @@ def register_editor_page(
                             widgets[col.name].set_value(
                                 "" if col.widget_type != "combo" else None
                             )
+                            _set_widget_error(widgets[col.name], None)
                         return
 
                     if draft_record is not None:
@@ -197,8 +284,19 @@ def register_editor_page(
                             widgets[col.name].set_value(val if val != "" else None)
                         else:
                             widgets[col.name].set_value(val)
+                        _set_widget_error(widgets[col.name], None)
                 finally:
                     is_loading = False
+
+            async def _debounced_validate_field(
+                col_name: str, col_title: str, col_index: int
+            ) -> None:
+                try:
+                    await asyncio.sleep(VALIDATION_DEBOUNCE_SECONDS)
+                    if not is_loading:
+                        validate_single_field(col_name, col_title, col_index)
+                except asyncio.CancelledError:
+                    return
 
             def sync_field_to_record(
                 col_name: str, col_title: str, col_index: int, value: Any
@@ -213,11 +311,35 @@ def register_editor_page(
                 if key is not None:
                     rec[key] = text
 
+                if (
+                    col_name in validation.required_fields
+                    or col_name in validation.field_rules
+                    or col_name in validation.unique_cols
+                ):
+                    cancel_field_validation(col_name)
+                    pending_validation_tasks[col_name] = asyncio.create_task(
+                        _debounced_validate_field(col_name, col_title, col_index)
+                    )
+
+            def on_field_blur(
+                col_name: str, col_title: str, col_index: int
+            ) -> None:
+                if is_loading:
+                    return
+                cancel_field_validation(col_name)
+                validate_single_field(col_name, col_title, col_index)
+
             for col in columns:
                 widgets[col.name].on_value_change(
                     lambda e, n=col.name, t=col.title, idx=col.number: sync_field_to_record(
                         n, t, idx, e.value
                     )
+                )
+                widgets[col.name].on(
+                    "blur",
+                    lambda _e, n=col.name, t=col.title, idx=col.number: on_field_blur(
+                        n, t, idx
+                    ),
                 )
 
             def go_to(target_idx: int) -> None:

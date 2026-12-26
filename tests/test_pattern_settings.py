@@ -2,7 +2,12 @@ from pathlib import Path
 
 import pytest
 
-from ssc_app.domain.models import AllPatterns, PatternSettings, SessionConfig
+from ssc_app.domain.models import (
+    AllPatterns,
+    FieldValidationRule,
+    PatternSettings,
+    SessionConfig,
+)
 
 PATTERN_DATA_DIR = Path(__file__).resolve().parent.parent / "ssc_app" / "pattern_data"
 
@@ -28,6 +33,16 @@ def test_all_patterns_loads_project_pattern_data() -> None:
     assert art.mandatory_marc_fields["020"] is False
     assert art.validation.auto_fill_on_new == {"sublib": "ARTBL"}
     assert "barcode" in art.validation.required_fields
+    assert all("validate" not in col.traits for col in art.gui.columns)
+    assert art.validation.field_rules == {
+        "isbn": FieldValidationRule(kind="isbn"),
+        "pub_year": FieldValidationRule(kind="year", unsure=True),
+        "copyright": FieldValidationRule(kind="year", unsure=True),
+        "pagination": FieldValidationRule(kind="int", unsure=True),
+        "size": FieldValidationRule(kind="int"),
+        "sale_dates": FieldValidationRule(kind="date", multi=True),
+        "barcode": FieldValidationRule(kind="barcode"),
+    }
 
     strachan = patterns["strachan"]
     assert len(strachan.gui.columns) == 17
@@ -35,6 +50,15 @@ def test_all_patterns_loads_project_pattern_data() -> None:
     assert strachan.combos is None
     assert strachan.mandatory_marc_fields["008"] is True
     assert strachan.mandatory_marc_fields["033"] is False
+    assert all("validate" not in col.traits for col in strachan.gui.columns)
+    assert strachan.validation.field_rules == {
+        "isbn": FieldValidationRule(kind="isbn"),
+        "pub_year": FieldValidationRule(kind="year", unsure=True),
+        "copyright": FieldValidationRule(kind="year", unsure=True),
+        "pagination": FieldValidationRule(kind="int", unsure=True),
+        "size": FieldValidationRule(kind="int"),
+        "barcode": FieldValidationRule(kind="barcode"),
+    }
 
 
 def test_session_config_from_settings() -> None:
