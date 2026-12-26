@@ -9,6 +9,7 @@ from ssc_app.domain.models import (
     ValidationSettings,
 )
 from ssc_app.domain.validation import (
+    format_date_hint,
     validate_field_value,
     validate_record,
     validate_records,
@@ -156,3 +157,25 @@ def test_validate_unique_fields() -> None:
     assert validate_unique_fields(
         {"barcode": "700123456", "isbn": "9780123456789"}, others, ("barcode", "isbn")
     ) == {"isbn": "Duplicate value; must be unique across records."}
+
+
+@pytest.mark.parametrize(
+    ("value", "multi", "expected"),
+    [
+        ("20261226", False, "26th December, 2026"),
+        ("20260101", False, "1st January, 2026"),
+        ("20260102", False, "2nd January, 2026"),
+        ("20260103", False, "3rd January, 2026"),
+        ("20260111", False, "11th January, 2026"),
+        ("20261226, 20261227", True, "26th December, 2026"),
+        ("20261301", False, None),
+        ("", False, None),
+    ],
+)
+def test_format_date_hint(value: str, multi: bool, expected: str | None) -> None:
+    rule = FieldValidationRule(kind="date", multi=multi)
+    assert format_date_hint(value, rule) == expected
+
+
+def test_format_date_hint_ignores_non_date_rules() -> None:
+    assert format_date_hint("2026", FieldValidationRule(kind="year")) is None

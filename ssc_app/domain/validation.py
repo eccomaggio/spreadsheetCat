@@ -132,6 +132,32 @@ def validate_unique_fields(
     return errors
 
 
+def _ordinal_day(day: int) -> str:
+    if 11 <= (day % 100) <= 13:
+        suffix = "th"
+    else:
+        suffix = {1: "st", 2: "nd", 3: "rd"}.get(day % 10, "th")
+    return f"{day}{suffix}"
+
+
+def format_date_hint(value: str, rule: FieldValidationRule) -> str | None:
+    if rule.kind != "date":
+        return None
+    stripped = value.strip()
+    if not stripped or validate_field_value(stripped, rule) is not None:
+        return None
+
+    first_token = _MULTI_SPLIT_RE.split(stripped)[0] if rule.multi else stripped
+    if rule.unsure:
+        first_token = re.sub(r"[?\s]+", "", first_token)
+
+    try:
+        dt = datetime.strptime(first_token, "%Y%m%d")
+    except ValueError:
+        return None
+    return f"{_ordinal_day(dt.day)} {dt.strftime('%B')}, {dt.year}"
+
+
 class MarcDraftRow(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
