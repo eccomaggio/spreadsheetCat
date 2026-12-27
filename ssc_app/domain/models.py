@@ -349,12 +349,14 @@ class SessionConfig:
     nav_position: Literal["top", "bottom", "left", "right"] = "bottom"
     help_position: Literal["left", "right", "bottom"] = "right"
     records: list[dict[str, str]] = field(default_factory=list)
+    source_filename: str | None = None
 
     @classmethod
     def from_settings(
         cls,
         settings: PatternSettings,
         records: list[dict[str, str]] | None = None,
+        source_filename: str | None = None,
     ) -> Self:
         return cls(
             pattern_name=settings.name,
@@ -362,4 +364,5 @@ class SessionConfig:
             nav_position=settings.gui.nav_position,
             help_position=settings.gui.help_position,
             records=list(records) if records is not None else [],
+            source_filename=source_filename,
         )

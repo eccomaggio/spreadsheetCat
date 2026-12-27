@@ -40,6 +40,7 @@ def register_home_page(
             session_config = SessionConfig.from_settings(
                 settings,
                 records=records,
+                source_filename=event.file.name,
             )
             session_id = uuid4().hex
             active_sessions[session_id] = session_config

@@ -5,7 +5,11 @@ import openpyxl
 import pytest
 
 from ssc_app.domain.models import AllPatterns, SessionConfig
-from ssc_app.io.spreadsheet_loader import detect_pattern_name, load_spreadsheet_rows
+from ssc_app.io.spreadsheet_loader import (
+    detect_pattern_name,
+    load_spreadsheet_rows,
+    save_records_csv_and_xlsx,
+)
 
 PATTERN_DATA_DIR = Path(__file__).resolve().parent.parent / "ssc_app" / "pattern_data"
 
@@ -84,3 +88,35 @@ def test_session_config_defaults_to_unknown() -> None:
     assert cfg.pattern_name == "unknown"
     assert cfg.settings is None
     assert cfg.records == []
+
+
+def test_save_records_csv_and_xlsx_overwrites(tmp_path: Path) -> None:
+    headers = ["Title", "Barcode"]
+    first_rows = [{"Title": "First Book", "Barcode": "300123456"}]
+    csv_path, xlsx_path = save_records_csv_and_xlsx(
+        tmp_path, "artcats_export.xlsx", headers, first_rows
+    )
+    assert csv_path == tmp_path / "artcats_export.csv"
+    assert xlsx_path == tmp_path / "artcats_export.xlsx"
+    assert load_spreadsheet_rows(csv_path.name, csv_path.read_bytes()) == (
+        headers,
+        first_rows,
+    )
+    assert load_spreadsheet_rows(xlsx_path.name, xlsx_path.read_bytes()) == (
+        headers,
+        first_rows,
+    )
+
+    updated_rows = [
+        {"Title": "First Book", "Barcode": "300123456"},
+        {"Title": "Second Book", "Barcode": "600123456"},
+    ]
+    save_records_csv_and_xlsx(tmp_path, "artcats_export.xlsx", headers, updated_rows)
+    assert load_spreadsheet_rows(csv_path.name, csv_path.read_bytes()) == (
+        headers,
+        updated_rows,
+    )
+    assert load_spreadsheet_rows(xlsx_path.name, xlsx_path.read_bytes()) == (
+        headers,
+        updated_rows,
+    )

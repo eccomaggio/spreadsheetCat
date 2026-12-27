@@ -1,5 +1,5 @@
 import asyncio
-
+from pathlib import Path
 from typing import Any
 
 from nicegui import ui
@@ -13,6 +13,7 @@ from ssc_app.domain.validation import (
     validate_record,
     validate_unique_fields,
 )
+from ssc_app.io.spreadsheet_loader import save_records_csv_and_xlsx
 from ssc_app.io.tsv_draft import FIELD_LABELS, FIELDS
 from ssc_app.ports.auth import UserProvider
 from ssc_app.ports.storage import StorageBackend
@@ -311,6 +312,23 @@ def register_editor_page(
             loaded_values.update(mapped_record)
             for col in columns:
                 update_field_bg(col.name, mapped_record[col.name])
+
+            # Temporary POC export: overwrite .csv and .xlsx in sibling ../output folder.
+            output_dir = Path(__file__).resolve().parents[3] / "output"
+            base_name = (
+                session_config.source_filename
+                if session_config.source_filename
+                else session_config.pattern_name
+            )
+            headers = [col.title for col in columns]
+            export_rows = [
+                {
+                    col.title: _get_record_value(r, col.title, col.name, col.number)
+                    for col in columns
+                }
+                for r in records
+            ]
+            save_records_csv_and_xlsx(output_dir, base_name, headers, export_rows)
 
             if notify:
                 ui.notify(f"Saved record {current_idx + 1} of {len(records)}.", type="positive")
