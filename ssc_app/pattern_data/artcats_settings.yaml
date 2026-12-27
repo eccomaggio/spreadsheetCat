@@ -43,10 +43,10 @@ pattern:
       - [1, 2, 12, 3, line, series_enum, Series enumeration, []]
       - [1, 1, 12, 5, line, volume, Volume, []]
       - [3, 3, 9, 0, text, notes, Note, []]
-      - [1, 2, 15, 2, line, sales_code, Sale code, [clear]]
-      - [1, 2, 15, 4, line, sale_dates, Date of auction, [diagnostic, clear, date, multi, fn_send_to_pub_year]]
+      - [1, 2, 15, 2, line, sales_code, Sale code, [clear, diagnostic_code]]
+      - [1, 2, 15, 4, line, sale_dates, Date of auction, [clear, date, multi, fn_send_to_pub_year]]
       - [3, 3, 9, 3, text, hol_notes, HOL notes, []]
-      - [1, 4, 16, 0, line, donation, Donor note, [diagnostic]]
+      - [1, 4, 16, 0, line, donation, Donor note, [diagnostic_donor]]
       - [1, 2, 16, 4, line, barcode, Barcode, [req, clear, unique, override, submit, barcode]]
 
 csv_to_marc_mappings: []

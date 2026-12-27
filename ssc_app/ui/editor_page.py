@@ -14,7 +14,10 @@ from ssc_app.domain.validation import (
     validate_record,
     validate_unique_fields,
 )
-from ssc_app.io.spreadsheet_loader import save_records_csv_and_xlsx
+from ssc_app.io.spreadsheet_loader import (
+    append_deleted_record_csv,
+    save_records_csv_and_xlsx,
+)
 from ssc_app.io.tsv_draft import FIELD_LABELS, FIELDS
 from ssc_app.ports.auth import UserProvider
 from ssc_app.ports.storage import StorageBackend
@@ -274,9 +277,25 @@ def register_editor_page(
                 return working_record
             if draft_record is not None:
                 return draft_record
-            if records:
-                return records[current_idx]
-            return None
+            return records[current_idx] if records else None
+
+        def _export_current_records() -> None:
+            # Temporary POC export: overwrite .csv and .xlsx in sibling ../output folder.
+            output_dir = Path(__file__).resolve().parents[3] / "output"
+            base_name = (
+                session_config.source_filename
+                if session_config.source_filename
+                else session_config.pattern_name
+            )
+            headers = [col.title for col in columns]
+            export_rows = [
+                {
+                    col.title: _get_record_value(r, col.title, col.name, col.number)
+                    for col in columns
+                }
+                for r in records
+            ]
+            save_records_csv_and_xlsx(output_dir, base_name, headers, export_rows)
 
         def save_current_record(*, notify: bool = False) -> bool:
             nonlocal draft_record, working_record, current_idx
@@ -338,22 +357,7 @@ def register_editor_page(
             for col in columns:
                 update_field_bg(col.name, mapped_record[col.name])
 
-            # Temporary POC export: overwrite .csv and .xlsx in sibling ../output folder.
-            output_dir = Path(__file__).resolve().parents[3] / "output"
-            base_name = (
-                session_config.source_filename
-                if session_config.source_filename
-                else session_config.pattern_name
-            )
-            headers = [col.title for col in columns]
-            export_rows = [
-                {
-                    col.title: _get_record_value(r, col.title, col.name, col.number)
-                    for col in columns
-                }
-                for r in records
-            ]
-            save_records_csv_and_xlsx(output_dir, base_name, headers, export_rows)
+            _export_current_records()
 
             if notify:
                 ui.notify(f"Saved record {current_idx + 1} of {len(records)}.", type="positive")
@@ -392,6 +396,108 @@ def register_editor_page(
                 ui.button("Discard & Close", on_click=discard_and_close).props(
                     "color=negative"
                 )
+
+        with ui.dialog() as delete_confirm_dialog, ui.card():
+            ui.label("Delete Record").classes("text-h6")
+            ui.label(
+                "Are you sure you want to delete the current record? "
+                "It will be appended to the _deleted.csv file."
+            ).classes("text-body2")
+            with ui.row().classes("w-full justify-end gap-2 mt-2"):
+                ui.button("Cancel", on_click=delete_confirm_dialog.close).props("flat")
+
+                def confirm_delete_record() -> None:
+                    nonlocal draft_record, working_record, current_idx
+                    rec = active_record()
+                    if rec is None:
+                        delete_confirm_dialog.close()
+                        return
+                    cancel_all_validation_tasks()
+                    headers = [col.title for col in columns]
+                    deleted_row = {
+                        col.title: _get_record_value(rec, col.title, col.name, col.number)
+                        for col in columns
+                    }
+                    output_dir = Path(__file__).resolve().parents[3] / "output"
+                    base_name = (
+                        session_config.source_filename
+                        if session_config.source_filename
+                        else session_config.pattern_name
+                    )
+                    deleted_path = append_deleted_record_csv(
+                        output_dir, base_name, headers, deleted_row
+                    )
+                    if draft_record is not None:
+                        draft_record = None
+                    elif records:
+                        records.pop(current_idx)
+                        if current_idx < len(is_new_flags):
+                            is_new_flags.pop(current_idx)
+                        current_idx = max(0, min(current_idx, len(records) - 1))
+                    working_record = None
+                    _export_current_records()
+                    delete_confirm_dialog.close()
+                    load_record()
+                    ui.notify(
+                        f"Deleted record and appended to {deleted_path.name}.",
+                        type="positive",
+                    )
+
+                ui.button("Delete", on_click=confirm_delete_record).props(
+                    "color=negative"
+                )
+
+        def on_delete_click() -> None:
+            if active_record() is None:
+                ui.notify("No record to delete.", type="warning")
+                return
+            delete_confirm_dialog.open()
+
+        with ui.dialog() as clear_confirm_dialog, ui.card():
+            ui.label("Clear Fields").classes("text-h6")
+            ui.label(
+                "Are you sure you want to clear all input fields for the current record?"
+            ).classes("text-body2")
+            with ui.row().classes("w-full justify-end gap-2 mt-2"):
+                ui.button("Cancel", on_click=clear_confirm_dialog.close).props("flat")
+
+                def confirm_clear_fields() -> None:
+                    nonlocal is_loading
+                    rec = active_record()
+                    cancel_all_validation_tasks()
+                    is_loading = True
+                    try:
+                        for col in columns:
+                            if col.name in validation.auto_fill_on_new:
+                                continue
+                            if rec is not None:
+                                key = _record_key_for_column(
+                                    rec, col.title, col.name, col.number
+                                )
+                                if key is not None:
+                                    rec[key] = ""
+                            if col.widget_type == "combo":
+                                widgets[col.name].set_value(None)
+                            else:
+                                widgets[col.name].set_value("")
+                            field_errors.pop(col.name, None)
+                            _set_widget_error(widgets[col.name], None)
+                            _set_widget_hint(widgets[col.name], None)
+                            update_field_bg(col.name, "")
+                    finally:
+                        is_loading = False
+                    clear_confirm_dialog.close()
+                    ui.notify("Cleared input fields.", type="info")
+
+                ui.button("Clear", on_click=confirm_clear_fields).props(
+                    "color=warning"
+                )
+
+        def on_clear_click() -> None:
+            if active_record() is None:
+                ui.notify("No record to clear.", type="warning")
+                return
+            clear_confirm_dialog.open()
 
         def on_close_click() -> None:
             if save_current_record(notify=False):
@@ -744,6 +850,12 @@ def register_editor_page(
                     ui.button("Save as MARC 21", on_click=on_save_as_marc21).props(
                         "outline dense"
                     )
+                ui.button("Clear", on_click=on_clear_click).props(
+                    "color=warning outline dense"
+                )
+                ui.button("Delete", on_click=on_delete_click).props(
+                    "color=negative outline dense"
+                )
                 ui.button("Close", on_click=on_close_click).props("outline dense")
                 skip_preexisting_checkbox = ui.checkbox(
                     "Skip checks for pre-existing records", value=False

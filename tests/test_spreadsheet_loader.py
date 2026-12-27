@@ -6,6 +6,7 @@ import pytest
 
 from ssc_app.domain.models import AllPatterns, SessionConfig
 from ssc_app.io.spreadsheet_loader import (
+    append_deleted_record_csv,
     detect_pattern_name,
     load_spreadsheet_rows,
     save_records_csv_and_xlsx,
@@ -81,6 +82,40 @@ def test_detect_pattern_name_returns_unknown_on_mismatch() -> None:
             bad_headers[col.number] = "Something else"
             break
     assert detect_pattern_name(bad_headers, patterns) == "unknown"
+
+
+def test_detect_pattern_name_matches_diagnostic_substring_case_insensitively() -> None:
+    patterns = AllPatterns.from_directory(PATTERN_DATA_DIR)
+
+    art = patterns["artcats"]
+    art_headers = [col.title for col in art.gui.columns]
+    art_headers[art.gui.columns["sales_code"].number] = "Sales CODE (optional)"
+    art_headers[art.gui.columns["donation"].number] = "Name of DONOR / Source"
+    assert detect_pattern_name(art_headers, patterns) == "artcats"
+
+    strachan = patterns["strachan"]
+    strachan_headers = [col.title for col in strachan.gui.columns]
+    strachan_headers[strachan.gui.columns["artist"].number] = "Primary ARTIST Name"
+    strachan_headers[strachan.gui.columns["call_number"].number] = "Library CALL No."
+    assert detect_pattern_name(strachan_headers, patterns) == "strachan"
+
+
+def test_append_deleted_record_csv_creates_and_appends(tmp_path: Path) -> None:
+    headers = ["Title", "Barcode"]
+    first = {"Title": "First Book", "Barcode": "111"}
+    second = {"Title": "Second Book", "Barcode": "222"}
+
+    path1 = append_deleted_record_csv(tmp_path, "AuctionCats.20250814.csv", headers, first)
+    path2 = append_deleted_record_csv(tmp_path, "AuctionCats.20250814.csv", headers, second)
+
+    assert path1 == tmp_path / "AuctionCats.20250814_deleted.csv"
+    assert path2 == path1
+    lines = path1.read_text(encoding="utf-8").splitlines()
+    assert lines == [
+        "Title,Barcode",
+        "First Book,111",
+        "Second Book,222",
+    ]
 
 
 def test_session_config_defaults_to_unknown() -> None:

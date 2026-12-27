@@ -117,6 +117,7 @@ class ValidationSettings:
     clear_on_new: frozenset[str]
     auto_fill_on_new: dict[str, str]
     special_functions: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    diagnostic_patterns: dict[str, str] = field(default_factory=dict)
 
     @classmethod
     def from_columns(cls, columns: Columns) -> Self:
@@ -125,6 +126,7 @@ class ValidationSettings:
         unique: set[str] = set()
         override: set[str] = set()
         diagnostic: set[str] = set()
+        diagnostic_patterns: dict[str, str] = {}
         submit: set[str] = set()
         clear: set[str] = set()
         auto_fill: dict[str, str] = {}
@@ -144,6 +146,14 @@ class ValidationSettings:
                     override.add(col.name)
                 elif trait == "diagnostic":
                     diagnostic.add(col.name)
+                elif trait.startswith("diagnostic_"):
+                    needle = trait.removeprefix("diagnostic_").replace("_", " ").strip()
+                    if not needle:
+                        raise ValueError(
+                            f"Column {col.name!r} has an empty 'diagnostic_' trait"
+                        )
+                    diagnostic.add(col.name)
+                    diagnostic_patterns[col.name] = needle
                 elif trait == "submit":
                     submit.add(col.name)
                 elif trait == "clear":
@@ -191,6 +201,7 @@ class ValidationSettings:
             clear_on_new=frozenset(clear),
             auto_fill_on_new=auto_fill,
             special_functions=special_functions,
+            diagnostic_patterns=diagnostic_patterns,
         )
 
 

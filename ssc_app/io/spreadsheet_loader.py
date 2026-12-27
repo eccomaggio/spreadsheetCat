@@ -7,7 +7,7 @@ from typing import Any
 import openpyxl
 import xlrd
 
-from ssc_app.domain.models import AllPatterns
+from ssc_app.domain.models import AllPatterns, ColumnInfo
 
 SUPPORTED_EXTENSIONS = frozenset({".csv", ".tsv", ".txt", ".xlsx", ".xlsm", ".xls"})
 
@@ -111,6 +111,26 @@ def save_records_csv_and_xlsx(
     return csv_path, xlsx_path
 
 
+def append_deleted_record_csv(
+    output_dir: Path,
+    base_name: str,
+    headers: Sequence[str],
+    record: Mapping[str, str],
+) -> Path:
+    output_dir.mkdir(parents=True, exist_ok=True)
+    safe_stem = Path(base_name).stem or "records"
+    deleted_csv_path = output_dir / f"{safe_stem}_deleted.csv"
+    needs_header = (
+        not deleted_csv_path.exists() or deleted_csv_path.stat().st_size == 0
+    )
+    with deleted_csv_path.open("a", encoding="utf-8", newline="") as fh:
+        writer = csv.writer(fh)
+        if needs_header:
+            writer.writerow(headers)
+        writer.writerow([record.get(h, "") for h in headers])
+    return deleted_csv_path
+
+
 def load_spreadsheet_rows(
     filename: str,
     data: bytes,
@@ -145,9 +165,19 @@ def detect_pattern_name(headers: Sequence[str], all_patterns: AllPatterns) -> st
             for col in columns
             if col.name in settings.validation.diagnostic_columns
         ]
+        def _matches_diagnostic(
+            col: ColumnInfo, diagnostic_patterns: dict[str, str]
+        ) -> bool:
+            if col.number >= len(normalized_headers):
+                return False
+            header_text = normalized_headers[col.number]
+            needle = diagnostic_patterns.get(col.name)
+            if needle is not None:
+                return _normalize_header(needle) in header_text
+            return header_text == _normalize_header(col.title)
+
         if all(
-            col.number < len(normalized_headers)
-            and normalized_headers[col.number] == _normalize_header(col.title)
+            _matches_diagnostic(col, settings.validation.diagnostic_patterns)
             for col in diagnostic_cols
         ):
             return pattern_name
