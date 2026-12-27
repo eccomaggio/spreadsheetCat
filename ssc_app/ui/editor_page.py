@@ -1,11 +1,11 @@
 import asyncio
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from nicegui import ui
 
 from ssc_app.application.draft_session import DraftEditorSession
-from ssc_app.domain.models import AllPatterns, SessionConfig
+from ssc_app.domain.models import AllPatterns, PatternSettings, SessionConfig
 from ssc_app.domain.validation import (
     apply_special_functions,
     format_date_hint,
@@ -20,6 +20,31 @@ from ssc_app.ports.storage import StorageBackend
 
 SAVE_DEBOUNCE_SECONDS = 0.6
 VALIDATION_DEBOUNCE_SECONDS = 0.5
+
+
+def _resolve_help_side(help_position: str) -> Literal["left", "right"]:
+    return "left" if help_position == "left" else "right"
+
+
+def _resolve_help_file(settings: PatternSettings) -> Path | None:
+    if settings.help_file is not None and settings.help_file.is_file():
+        return settings.help_file
+    if settings.name == "unknown":
+        fallback = (
+            Path(__file__).resolve().parent.parent
+            / "pattern_data"
+            / "unknown_help.html"
+        )
+        if fallback.is_file():
+            return fallback
+    return None
+
+
+def _load_help_html(settings: PatternSettings) -> str | None:
+    help_path = _resolve_help_file(settings)
+    if help_path is None:
+        return None
+    return help_path.read_text(encoding="utf-8")
 
 
 def _record_key_for_column(
@@ -375,6 +400,54 @@ def register_editor_page(
             if is_current_record_new():
                 close_invalid_new_dialog.open()
 
+        help_side = _resolve_help_side(settings.gui.help_position)
+        help_html = _load_help_html(settings)
+        if help_side == "left":
+            help_drawer: ui.left_drawer | ui.right_drawer = (
+                ui.left_drawer(value=False, fixed=False)
+                .props("width=420")
+                .classes("bg-grey-1 border-r")
+            )
+        else:
+            help_drawer = (
+                ui.right_drawer(value=False, fixed=False)
+                .props("width=420")
+                .classes("bg-grey-1 border-l")
+            )
+
+        with help_drawer:
+            with ui.row().classes("w-full items-center justify-between px-3 pt-2"):
+                ui.label("Help").classes("text-subtitle1 text-weight-bold")
+                ui.button(icon="close", on_click=help_drawer.toggle).props(
+                    "flat dense round"
+                )
+            if help_html is not None:
+                help_frame = (
+                    ui.element("iframe")
+                    .props('id="ssc-pattern-help-frame"')
+                    .classes("w-full flex-1 border-0")
+                    .style("height: calc(100vh - 64px);")
+                )
+                help_frame._props["srcdoc"] = help_html
+            else:
+                ui.label("No help file is available for this pattern.").classes(
+                    "text-body2 text-grey-7 p-3"
+                )
+
+        async def scroll_help_to_field(field_name: str) -> None:
+            if not help_drawer.value or help_html is None:
+                return
+            await ui.run_javascript(f"""
+                const frame = document.getElementById("ssc-pattern-help-frame");
+                const doc = frame && (frame.contentDocument || (frame.contentWindow && frame.contentWindow.document));
+                if (doc) {{
+                    const target = doc.getElementById({field_name!r});
+                    if (target) {{
+                        target.scrollIntoView({{ behavior: "smooth", block: "start" }});
+                    }}
+                }}
+            """)
+
         with ui.column().classes("w-full gap-1 px-2 py-1"):
             with ui.row().classes("w-full items-center justify-between"):
                 ui.label(
@@ -382,6 +455,9 @@ def register_editor_page(
                 ).classes("text-subtitle1 text-weight-bold")
                 with ui.row().classes("items-center gap-2"):
                     pos_label = ui.label().classes("text-caption text-weight-medium")
+                    ui.button(
+                        "Help", icon="help_outline", on_click=help_drawer.toggle
+                    ).props("outline dense")
                     ui.button("Back to Home", on_click=handle_back_to_home).props(
                         "flat dense"
                     )
@@ -552,6 +628,10 @@ def register_editor_page(
                     lambda _e, n=col.name, t=col.title, idx=col.number: on_field_blur(
                         n, t, idx
                     ),
+                )
+                widgets[col.name].on(
+                    "focus",
+                    lambda _e, n=col.name: scroll_help_to_field(n),
                 )
 
             def go_to(target_idx: int) -> None:
