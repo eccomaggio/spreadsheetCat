@@ -29,14 +29,13 @@ def _resolve_help_side(help_position: str) -> Literal["left", "right"]:
 def _resolve_help_file(settings: PatternSettings) -> Path | None:
     if settings.help_file is not None and settings.help_file.is_file():
         return settings.help_file
-    if settings.name == "unknown":
-        fallback = (
-            Path(__file__).resolve().parent.parent
-            / "pattern_data"
-            / "unknown_help.html"
-        )
-        if fallback.is_file():
-            return fallback
+    fallback = (
+        Path(__file__).resolve().parent.parent
+        / "pattern_data"
+        / "unknown_help.html"
+    )
+    if fallback.is_file():
+        return fallback
     return None
 
 

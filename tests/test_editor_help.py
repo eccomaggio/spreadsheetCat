@@ -42,16 +42,20 @@ def test_load_help_html_for_unknown_falls_back_to_unknown_help() -> None:
     assert "<html" in html
 
 
-def test_load_help_html_returns_none_when_missing(tmp_path: Path) -> None:
+def test_load_help_html_defaults_to_unknown_help_when_missing(tmp_path: Path) -> None:
     patterns = AllPatterns.from_directory(PATTERN_DATA_DIR)
     strachan = patterns["strachan"]
-    assert _resolve_help_file(strachan) is None
-    assert _load_help_html(strachan) is None
+    resolved_strachan = _resolve_help_file(strachan)
+    assert resolved_strachan is not None
+    assert resolved_strachan.name == "unknown_help.html"
+    assert _load_help_html(strachan) is not None
 
     missing_file = replace(
         PatternSettings.for_unknown_columns(["Col1"]),
         name="custom_missing",
         help_file=tmp_path / "does_not_exist.html",
     )
-    assert _resolve_help_file(missing_file) is None
-    assert _load_help_html(missing_file) is None
+    resolved_missing = _resolve_help_file(missing_file)
+    assert resolved_missing is not None
+    assert resolved_missing.name == "unknown_help.html"
+    assert _load_help_html(missing_file) is not None
