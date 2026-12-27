@@ -1,0 +1,112 @@
+from pathlib import Path
+
+import openpyxl
+from pymarc import MARCReader
+
+from ssc_app.application.marc_21 import save_as_marc_files
+from ssc_app.domain.models import AllPatterns
+
+PATTERN_DATA_DIR = Path(__file__).resolve().parent.parent / "ssc_app" / "pattern_data"
+
+
+def test_save_as_marc_files_artcats_creates_mrk_mrc_and_chu(tmp_path: Path) -> None:
+    patterns = AllPatterns.from_directory(PATTERN_DATA_DIR)
+    artcats = patterns["artcats"]
+
+    rows = [
+        {
+            "sublib": "ARTBL",
+            "langs": "English",
+            "isbn": "9780198500001",
+            "title": "The Bodleian art catalogue",
+            "subtitle": "paintings and drawings",
+            "country_name": "England",
+            "place": "Oxford, England",
+            "publisher": "Oxford University Press",
+            "pub_year": "1984",
+            "pagination": "250",
+            "size": "24",
+            "illustrations": "Full",
+            "hol_notes": "@@FIXED@@ Copy 1",
+            "donation": "@@Jane Doe@@Apr 2026",
+            "barcode": "300123456",
+        }
+    ]
+
+    output_base = tmp_path / "output" / "art_sample"
+    mrk_path, mrc_path, chu_path = save_as_marc_files(
+        rows,
+        output_base,
+        artcats,
+        create_chu_file=True,
+    )
+
+    assert mrk_path == tmp_path / "output" / "art_sample.mrk"
+    assert mrc_path == tmp_path / "output" / "art_sample.mrc"
+    assert chu_path == tmp_path / "output" / "art_sample.CHU.xlsx"
+    assert mrk_path.is_file()
+    assert mrc_path.is_file()
+    assert chu_path.is_file()
+
+    mrk_text = mrk_path.read_text(encoding="utf-8")
+    assert "=245" in mrk_text
+    assert "Bodleian art catalogue" in mrk_text
+
+    with open(mrc_path, "rb") as fh:
+        marc_records = list(MARCReader(fh))
+    assert len(marc_records) == 1
+    rec = marc_records[0]
+    assert rec is not None
+    assert rec["245"] is not None
+    assert rec["876"] is not None
+
+    wb = openpyxl.load_workbook(chu_path)
+    ws = wb.active
+    assert ws is not None
+    chu_rows = list(ws.iter_rows(values_only=True))
+    assert chu_rows == [("300123456", None, None, "LUO-DIG-Y", "Relocating to CSF", None)]
+
+
+def test_save_as_marc_files_strachan_creates_mrk_mrc_and_chu(tmp_path: Path) -> None:
+    patterns = AllPatterns.from_directory(PATTERN_DATA_DIR)
+    strachan = patterns["strachan"]
+
+    rows = [
+        {
+            "langs": "French",
+            "title": "Les livres d'artiste",
+            "artist": "Matisse, Henri",
+            "authors": "Strachan, W. J.",
+            "country_name": "France",
+            "place": "Paris",
+            "publisher": "Gallimard",
+            "pub_year": "1955",
+            "pagination": "120",
+            "size": "30",
+            "illustrations": "Full",
+            "barcode": "600987654",
+            "call_number": "STR 123",
+        }
+    ]
+
+    output_base = tmp_path / "output" / "strachan_sample"
+    mrk_path, mrc_path, chu_path = save_as_marc_files(
+        rows,
+        output_base,
+        strachan,
+        create_chu_file=True,
+    )
+
+    assert mrk_path.is_file()
+    assert mrc_path.is_file()
+    assert chu_path is not None and chu_path.is_file()
+
+    with open(mrc_path, "rb") as fh:
+        marc_records = list(MARCReader(fh))
+    assert len(marc_records) == 1
+    rec = marc_records[0]
+    assert rec is not None
+    assert rec["100"] is not None
+    assert "Matisse" in rec["100"].value()
+    assert rec["852"] is not None
+    assert "STR 123" in rec["852"].value()

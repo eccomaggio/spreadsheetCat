@@ -5,6 +5,7 @@ from typing import Any, Literal
 from nicegui import ui
 
 from ssc_app.application.draft_session import DraftEditorSession
+from ssc_app.application.marc_21 import save_as_marc_files
 from ssc_app.domain.models import AllPatterns, PatternSettings, SessionConfig
 from ssc_app.domain.validation import (
     apply_special_functions,
@@ -693,6 +694,37 @@ def register_editor_page(
                 draft_record = new_rec
                 load_record()
 
+            def on_save_as_marc21() -> None:
+                if not save_current_record(notify=False):
+                    return
+                if not records:
+                    ui.notify("No records to export as MARC 21.", type="warning")
+                    return
+                mapped_rows = [map_record_by_name(rec) for rec in records]
+                base_name = (
+                    Path(session_config.source_filename).stem
+                    if session_config.source_filename
+                    else session_config.pattern_name
+                )
+                output_base = Path("output") / base_name
+                try:
+                    mrk_path, mrc_path, chu_path = save_as_marc_files(
+                        mapped_rows,
+                        output_base,
+                        settings,
+                        create_chu_file=True,
+                    )
+                except Exception as exc:
+                    ui.notify(f"Failed to save MARC 21 files: {exc}", type="negative")
+                    return
+                created = [mrk_path.name, mrc_path.name]
+                if chu_path is not None:
+                    created.append(chu_path.name)
+                ui.notify(
+                    f"Saved {', '.join(created)} to {output_base.parent}/",
+                    type="positive",
+                )
+
             with ui.row().classes("items-center gap-1 mt-1"):
                 ui.button("First", on_click=lambda: go_to(0)).props("outline dense")
                 ui.button("Previous", on_click=lambda: go_to(current_idx - 1)).props(
@@ -708,6 +740,10 @@ def register_editor_page(
                 ui.button(
                     "Save", on_click=lambda: save_current_record(notify=True)
                 ).props("color=positive dense")
+                if settings.gui.enable_marc:
+                    ui.button("Save as MARC 21", on_click=on_save_as_marc21).props(
+                        "outline dense"
+                    )
                 ui.button("Close", on_click=on_close_click).props("outline dense")
                 skip_preexisting_checkbox = ui.checkbox(
                     "Skip checks for pre-existing records", value=False

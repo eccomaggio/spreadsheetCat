@@ -3,44 +3,25 @@ Resources to build Marc 21 files and
 import from / export to csv / excel files
 """
 
-import enum
 import logging
-
-# from art_cats.logic import Data
-from art_cats.settings import Default_settings
-
-# from . import log_setup
-from . import validation
-from . import io
-
-from string import punctuation
-from unittest import result
-
-# from openpyxl import load_workbook, Workbook  # type: ignore
-# from openpyxl.styles import Font, Alignment, PatternFill
-import openpyxl  # type: ignore
-import openpyxl.styles
-from openpyxl.worksheet.worksheet import Worksheet  # type: ignore
-from pymarc import (
-    Record as PyRecord,
-    Indicators,
-    Field,
-    Subfield,
-    Indicators,
-    TextWriter,
-    MARCWriter,
-)
-import csv
-from dataclasses import dataclass, fields, field
-
-# from abc import ABC, abstractmethod
-from typing import TypeAlias, Any
-from collections.abc import Callable
-
-# from pprint import pprint
-from datetime import date, datetime, timezone
 import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
+
+import openpyxl  # type: ignore
+from pymarc import (
+    Field,
+    Indicators,
+    MARCWriter,
+    Record as PyRecord,
+    Subfield,
+    TextWriter,
+)
+
+from ssc_app.domain.models import FieldValidationRule, PatternSettings
+from ssc_app.domain.validation import validate_field_value
 
 
 logger = logging.getLogger(__name__)
@@ -260,7 +241,6 @@ code_by_state = {
     "ut": "utu",
     "vt": "vtu",
     "va": "vau",
-    "wa": "wau",
     "wv": "wvu",
     "wi": "wiu",
     "wy": "wyu",
@@ -437,7 +417,6 @@ code_by_country = {
     "austria": "au",
     "belarus": "bw",
     "belgium": "be",
-    "bosniaherzegovina": "bn",
     "bosnia": "bn",
     "bosniaherzegovina": "bn",
     "herzegovina": "bn",
@@ -687,7 +666,7 @@ def norm_location(name: str) -> str:
         return ""
     wip = name.lower()
     for word in ["the", "of", "in", "and"]:
-        regex = re.compile(r"\b%s\b" % re.escape(word))
+        regex = re.compile(rf"\b{re.escape(word)}\b")
         wip = re.sub(regex, "", wip)
     wip = re.sub(r"[\s\-\.'&]", "", wip)
     return wip
@@ -800,8 +779,7 @@ def get_country_code(country:str, place:str, row_num:int) -> tuple[str, str, str
 
 
 def norm_dates(raw: str) -> list[str]:
-    result = [date.strip() for date in raw.split(",")]
-    return result
+    return [item.strip() for item in raw.split(",")]
 
 
 def norm_size(raw: str) -> int:
@@ -869,12 +847,9 @@ def get_item_policy_from_hol_notes(raw_note: str) -> tuple[str, str]:
 
 
 def norm_barcode(raw_barcode: str, row_num: int) -> str:
-    error_msg = validation.barcode("", raw_barcode)
+    error_msg = validate_field_value(raw_barcode, FieldValidationRule(kind="barcode"))
     if error_msg:
         logger.warning(f"Record {row_num + 1}: {error_msg}")
-    # if not re.match(r"^[367]\d{8}", raw_barcode):
-    #     msg = f"Record {row_num + 1} has the non-standard barcode {raw_barcode}"
-    #     logger.warning(msg)
     return raw_barcode
 
 
@@ -883,15 +858,19 @@ def strip_unwanted(pattern: str, raw: str) -> str:
     return clean
 
 
+def trim_mistaken_decimals(value: str | int) -> str:
+    text = str(value).strip()
+    if text.endswith(".0") and text[:-2].lstrip("-").isdigit():
+        return text[:-2]
+    return text
+
+
 def check_for_approx(raw_string: str) -> tuple[str, bool]:
     """
     take a question mark in any position to mean the information is not certain.
     """
-    # clean, is_approx =  re.subn(r"\?", "", raw_string)
-    # return (clean.strip(), bool(is_approx))
     clean, is_approx = re.subn(r"\?", "", raw_string)
-    # clean = trim_mistaken_decimals(clean).strip()
-    clean = io.trim_mistaken_decimals(clean).strip()
+    clean = trim_mistaken_decimals(clean).strip()
     return (clean, bool(is_approx))
 
 
@@ -911,75 +890,65 @@ def create_date_list(dates_raw: str) -> list[str]:
 
 
 def parse_rows_into_records(
-        # sheet: list[worksheet_row],
-        sheet: list[list[str]],
-        live_settings:Default_settings
-        ) -> list[Record]:
-    current_time = datetime.now()
-    records = []
+    sheet: list[dict[str, str]],
+    settings: PatternSettings,
+) -> list[Record]:
+    current_time = datetime.now(timezone.utc)
+    records: list[Record] = []
     logger.info("\n\n++++ Validating records")
-    # print(f"Marc21 parse rows: {live_settings.column_names=}")
     for row_num, row in enumerate(sheet):
-        if "".join(row) == "":
+        if not any(v.strip() for v in row.values()):
             logger.warning(f"Row {row_num} is empty.")
             continue
-        # for cell in row:
-        #     if isinstance(cell, str):
-        #         cell = io.decode_excel_escapes(cell)
         record = parse_row(
             row,
             row_num,
             current_time,
-            live_settings,
-            )
-        # validate_record(record, row_num + 1, live_settings)
-        ## ** first-pass validation already applied, further validation performed when records are built
+            settings,
+        )
         records.append(record)
     return records
 
 
 def parse_row(
-        row: list[str],
-        row_num: int,
-        current_time: datetime,
-        live_settings: Default_settings,
-        ) -> Record:
+    row: dict[str, str],
+    row_num: int,
+    current_time: datetime,
+    settings: PatternSettings,
+) -> Record:
     """
     coerces data into expected types
     performs first-pass validation
     """
-    # print(f"Marc21.py: parsing row {row_num} (={len(row)} cols)")
-    _col = iter(row)
-
     id = row_num
-    sublibrary = next(_col)
-    langs = norm_langs(next(_col))
-    isbn = norm_isbn(next(_col), row_num)
-    title_orig = next(_col)
-    title_tr = next(_col)
-    subtitle_orig = next(_col)
-    subtitle_tr = next(_col)
-    parallel_title_orig = next(_col)
-    parallel_title_tr = next(_col)
-    parallel_subtitle_orig = next(_col)
-    parallel_subtitle_tr = next(_col)
-    country_name = next(_col)
-    place = next(_col)
-    publisher = next(_col)
-    pub_date, pub_date_is_approx = check_for_approx(norm_year(next(_col)))
-    copyright_ = norm_copyright(next(_col))
-    pagination, pagination_is_approx = norm_pages(next(_col))
-    size = norm_size(next(_col))
-    illustrations = norm_illustrations(next(_col))
-    series_title = next(_col)
-    series_enum = next(_col)
-    volume = next(_col)
-    notes = next(_col)
-    sales_code = next(_col)
-    sale_dates = create_date_list(next(_col))
-    hol_notes, item_policy = get_item_policy_from_hol_notes(next(_col))
-    donation = next(_col)
-    barcode = norm_barcode(next(_col), row_num)
+    sublibrary = row.get("sublib", "")
+    langs = norm_langs(row.get("langs", ""))
+    isbn = norm_isbn(row.get("isbn", ""), row_num)
+    title_orig = row.get("title", "")
+    title_tr = row.get("tr_title", "")
+    subtitle_orig = row.get("subtitle", "")
+    subtitle_tr = row.get("tr_subtitle", "")
+    parallel_title_orig = row.get("parallel_title", "")
+    parallel_title_tr = row.get("tr_parallel_title", "")
+    parallel_subtitle_orig = row.get("parallel_subtitle", "")
+    parallel_subtitle_tr = row.get("tr_parallel_subtitle", "")
+    country_name = row.get("country_name", "")
+    place = row.get("place", "")
+    publisher = row.get("publisher", "")
+    pub_date, pub_date_is_approx = check_for_approx(norm_year(row.get("pub_year", "")))
+    copyright_ = norm_copyright(row.get("copyright", ""))
+    pagination, pagination_is_approx = norm_pages(row.get("pagination", ""))
+    size = norm_size(row.get("size", ""))
+    illustrations = norm_illustrations(row.get("illustrations", ""))
+    series_title = row.get("series_title", "")
+    series_enum = row.get("series_enum", "")
+    volume = row.get("volume", "")
+    notes = row.get("notes", "")
+    sales_code = row.get("sales_code", "")
+    sale_dates = create_date_list(row.get("sale_dates", ""))
+    hol_notes, item_policy = get_item_policy_from_hol_notes(row.get("hol_notes", ""))
+    donation = row.get("donation", "")
+    barcode = norm_barcode(row.get("barcode", ""), row_num)
 
     title = Title(title_orig, title_tr)
     subtitle = Title(subtitle_orig, subtitle_tr)
@@ -987,12 +956,12 @@ def parse_row(
     parallel_subtitle = Title(parallel_subtitle_orig, parallel_subtitle_tr)
     place, state, country_code = get_country_code(country_name, place, row_num)
 
-    authors = norm_authors(next(_col))
-    artist = next(_col)
-    call_number = next(_col)
+    authors = norm_authors(row.get("authors", ""))
+    artist = row.get("artist", "")
+    call_number = row.get("call_number", "")
 
-    if not donation and live_settings.title == "art_catalogue":
-       donation = "Anonymous donation"
+    if not donation and settings.name == "artcats":
+        donation = "Anonymous donation"
 
 
     ##* logic: if more than one author, the first goes in 100, the remainder in 700
@@ -1215,6 +1184,7 @@ def build_245(record: Record) -> Result:
     nonfiling = "0"
     error = None
     alt_title = ""
+    alt_title_field: Field | None = None
     has_chinese_title = bool(record.title.transliteration)
     if has_chinese_title:
         title, subtitle = record.title.transliteration, record.subtitle.transliteration
@@ -1252,7 +1222,7 @@ def build_245(record: Record) -> Result:
         title_field = Field(
             tag=link_num(tag), indicators=Indicators(i1, i2), subfields=content
         )
-        if alt_title:
+        if alt_title and alt_title_field is not None:
             result = Result([title_field, alt_title_field], error)
         else:
             result = Result(title_field, error)
@@ -1433,12 +1403,14 @@ def create_art_tay_donation_note(record:Record) -> str:
     """
     note = record.donation.strip()
     trigger = "@@"
-    note_split = []
+    note_split: list[str] = []
+    name = ""
+    library = record.sublib if record.sublib else "ARTBL"
     if note.startswith(trigger):
         note_split = note[len(trigger):].split(trigger)
         note_split = [el for el in note_split if el]
-        name = note_split[0]
-        library = record.sublib if record.sublib else "ARTBL"
+        if note_split:
+            name = note_split[0]
     match len(note_split):
         case 0:
             # out = note
@@ -1935,8 +1907,8 @@ def build_marc_records(records: list[Record], mandatory_marc_fields:dict) -> lis
     return marc_records
 
 
-def apply_marc_logic(record: Record, mandatory_marc_fields:dict) -> PyRecord:
-    fields_to_deploy: tuple[Callable, ...] = (
+def apply_marc_logic(record: Record, mandatory_marc_fields: dict[str | int, bool]) -> PyRecord:
+    fields_to_deploy: tuple[Callable[[Record], Result], ...] = (
         build_000,
         build_040,  # cataloguing source: Oxford (boilerplate)
         build_336,  # content type (boilerplate)
@@ -1961,12 +1933,14 @@ def apply_marc_logic(record: Record, mandatory_marc_fields:dict) -> PyRecord:
         build_852,  # call number
     )
     pymarc_record = PyRecord()
-    # for builder, is_mandatory in fields_to_deploy:
     for builder in fields_to_deploy:
         field_num = int(builder.__name__[6:])
-        # print(f"*******{field_num=}\n*******{mandatory_marc_fields}")
-        is_mandatory = mandatory_marc_fields[field_num]
-        # print(f"DEBUG: {builder.__name__}, {field_num=}, {mandatory_marc_fields[field_num]}")
+        tag_key = f"{field_num:03d}"
+        is_mandatory = bool(
+            mandatory_marc_fields.get(
+                tag_key, mandatory_marc_fields.get(field_num, False)
+            )
+        )
         build_output: Result = builder(record)
         returned_fields = check_if_mandatory(build_output, is_mandatory)
         if returned_fields:
@@ -1981,67 +1955,71 @@ def apply_marc_logic(record: Record, mandatory_marc_fields:dict) -> PyRecord:
 
 
 def save_as_marc_files(
-    # headers: list[str],
-    data,
-    rows_from_gui: list[list[str]],
+    rows_from_gui: list[dict[str, str]],
     file_name_with_path: Path,
-    live_settings: Default_settings,
-) -> bool:
+    settings: PatternSettings,
+    *,
+    create_chu_file: bool = True,
+) -> tuple[Path, Path, Path | None]:
     """
     Saves the record set as .mrk & .mrc files;
     depending on settings, also creates an excel CHU file
-    for once the marc files have been uploaded to ALMA
+    for once the marc files have been uploaded to ALMA.
     """
-    records = parse_rows_into_records(rows_from_gui, live_settings)
-    marc_records = build_marc_records(records, live_settings.validation.mandatory_marc_fields)
-    write_marc21_files(marc_records, Path(file_name_with_path))
+    output_base = Path(file_name_with_path)
+    output_base.parent.mkdir(parents=True, exist_ok=True)
+    records = parse_rows_into_records(rows_from_gui, settings)
+    marc_records = build_marc_records(records, settings.mandatory_marc_fields)
+    mrk_path, mrc_path = write_marc21_files(marc_records, output_base)
 
-    if live_settings.create_chu_file:
-        write_chu_file(records, file_name_with_path)
+    chu_path: Path | None = None
+    if create_chu_file:
+        chu_path = write_chu_file(records, output_base)
 
-    # if live_settings.create_excel_file:
-    #     io.write_data_to_excel([data.headers, *data.excel_rows], file_name_with_path.with_suffix(".xlsx"))
-
-    ## TODO: code for this value!
-    file_operations_successful = True
-    return file_operations_successful
+    return mrk_path, mrc_path, chu_path
 
 
-def write_chu_file(marc_records: list[Record], file_name_with_path: Path) -> None:
-    # if settings.create_chu_file:
-    # chu_file = file_name_with_path.with_suffix(".CHU.xlsx")
-    # chu_file = file_name_with_path.with_suffix(".xlsx")
-    # io.write_CHU_file_1(excel_rows, chu_file, barcode_index)
-    chu_rows = [
-        [record.barcode, "", "", record.item_policy, "Relocating to CSF", ""]
-        for record in marc_records
-    ]
-    # io.write_CHU_file(chu_rows, chu_file)
-    io.write_CHU_file(chu_rows, file_name_with_path)
+def write_chu_file(marc_records: list[Record], file_name_with_path: Path) -> Path:
+    chu_path = file_name_with_path.with_name(f"{file_name_with_path.stem}.CHU.xlsx")
+    chu_path.parent.mkdir(parents=True, exist_ok=True)
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    assert ws is not None
+    for record in marc_records:
+        ws.append([record.barcode, "", "", record.item_policy, "Relocating to CSF", ""])
+    wb.save(chu_path)
+    return chu_path
 
 
-def write_marc21_files(records: list[PyRecord], file_name_and_path: Path) -> None:
+def write_marc21_files(
+    records: list[PyRecord], file_name_and_path: Path
+) -> tuple[Path, Path]:
     logger.info(
-        f"\nWriting {len(records)} marc21 record(s) to {file_name_and_path.with_suffix("")}.mrk / .mrc"
+        f"\nWriting {len(records)} marc21 record(s) to {file_name_and_path.with_suffix('')}.mrk / .mrc"
     )
-    # print(f"Writing {len(records)} record(s) to {file_name_and_path}")
-    write_mrk_files(records, file_name_and_path.with_suffix(".mrk"))
-    write_mrc_binaries(records, file_name_and_path.with_suffix(".mrc"))
+    mrk_path = file_name_and_path.with_suffix(".mrk")
+    mrc_path = file_name_and_path.with_suffix(".mrc")
+    write_mrk_files(records, mrk_path)
+    write_mrc_binaries(records, mrc_path)
+    return mrk_path, mrc_path
 
 
-def write_mrk_files(data: list[PyRecord], file_name=Path("out.mrk")) -> None:
-    writer = TextWriter(open(file_name, "w", newline="", encoding="utf-8"))
-    for record in data:
-        writer.write(record)
-    writer.close()
+def write_mrk_files(data: list[PyRecord], file_name: Path = Path("out.mrk")) -> None:
+    file_name.parent.mkdir(parents=True, exist_ok=True)
+    with open(file_name, "w", newline="", encoding="utf-8") as fh:
+        writer = TextWriter(fh)
+        for record in data:
+            writer.write(record)
+        writer.close()
 
 
-def write_mrc_binaries(data: list[PyRecord], file_name=Path("out.mrc")) -> None:
-    writer = MARCWriter(open(file_name, "wb"))
-    for record in data:
-        # if record.
-        writer.write(record)
-    writer.close()
+def write_mrc_binaries(data: list[PyRecord], file_name: Path = Path("out.mrc")) -> None:
+    file_name.parent.mkdir(parents=True, exist_ok=True)
+    with open(file_name, "wb") as fh:
+        writer = MARCWriter(fh)
+        for record in data:
+            writer.write(record)
+        writer.close()
 
 
 ## TODO: rethink this CLI version; not up-to-date

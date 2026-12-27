@@ -1895,6 +1895,15 @@ crypto = [
 ]
 
 [[package]]
+name = "pymarc"
+version = "5.4.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/b5/c2/2987c000770079430c61c633dfc4534b42c212c0da7ea30f7c790cc7c9f1/pymarc-5.4.1.tar.gz", hash = "sha256:533271a4ce665fe3605d1be5625f9a349db2cfb67fb6e2db6b363677d3bc3a82", size = 76224586, upload-time = "2026-11-11T22:18:27.296Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/81/71/ff14ba5b013ecdf492daf84fb1538128f9abd676b56c7f6ce693539c247e/pymarc-5.4.1-py3-none-any.whl", hash = "sha256:f63c38cde9f52706523d000c910bd9efcfc009b01be0895fa12573c3a6f2c59a", size = 159718, upload-time = "2026-11-11T22:18:02.032Z" },
+]
+
+[[package]]
 name = "pytest"
 version = "9.2.0"
 source = { registry = "https://pypi.org/simple" }
@@ -2070,6 +2079,7 @@ dependencies = [
     { name = "nicegui" },
     { name = "openpyxl" },
     { name = "pydantic" },
+    { name = "pymarc" },
     { name = "pyyaml" },
     { name = "xlrd" },
 ]
@@ -2098,6 +2108,7 @@ requires-dist = [
     { name = "openpyxl", specifier = ">=3.1.5" },
     { name = "psycopg", extras = ["binary", "pool"], marker = "extra == 'azure'", specifier = ">=3.2.0" },
     { name = "pydantic", specifier = ">=2.0.0" },
+    { name = "pymarc", specifier = ">=5.4.1" },
     { name = "pyyaml", specifier = ">=6.0.4" },
     { name = "xlrd", specifier = ">=2.0.2" },
 ]
