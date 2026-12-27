@@ -434,19 +434,45 @@ def register_editor_page(
                     "text-body2 text-grey-7 p-3"
                 )
 
-        async def scroll_help_to_field(field_name: str) -> None:
+        last_focused_field: str | None = None
+
+        def scroll_help_to_field(field_name: str) -> None:
+            nonlocal last_focused_field
+            last_focused_field = field_name
             if not help_drawer.value or help_html is None:
                 return
-            await ui.run_javascript(f"""
-                const frame = document.getElementById("ssc-pattern-help-frame");
-                const doc = frame && (frame.contentDocument || (frame.contentWindow && frame.contentWindow.document));
-                if (doc) {{
-                    const target = doc.getElementById({field_name!r});
-                    if (target) {{
-                        target.scrollIntoView({{ behavior: "smooth", block: "start" }});
+            ui.run_javascript(f"""
+                try {{
+                    const frame = document.getElementById("ssc-pattern-help-frame");
+                    const doc = frame && (frame.contentDocument || (frame.contentWindow && frame.contentWindow.document));
+                    if (doc) {{
+                        doc.querySelectorAll(".active-help-heading").forEach((el) => {{
+                            el.classList.remove("active-help-heading");
+                        }});
+                        doc.querySelectorAll(".active-help-body").forEach((el) => {{
+                            el.classList.remove("active-help-body");
+                        }});
+                        const target = doc.getElementById({field_name!r});
+                        if (target) {{
+                            const heading = target.tagName === "H2" ? target : (target.closest("h2") || target);
+                            heading.classList.add("active-help-heading");
+                            let sibling = heading.nextElementSibling;
+                            while (sibling && sibling.tagName !== "H2") {{
+                                if (sibling.tagName !== "BR") {{
+                                    sibling.classList.add("active-help-body");
+                                }}
+                                sibling = sibling.nextElementSibling;
+                            }}
+                            heading.scrollIntoView({{ behavior: "smooth", block: "start" }});
+                        }}
                     }}
-                }}
+                }} catch (_err) {{}}
             """)
+
+        def toggle_help_drawer() -> None:
+            help_drawer.toggle()
+            if help_drawer.value and last_focused_field is not None:
+                scroll_help_to_field(last_focused_field)
 
         with ui.column().classes("w-full gap-1 px-2 py-1"):
             with ui.row().classes("w-full items-center justify-between"):
@@ -456,7 +482,7 @@ def register_editor_page(
                 with ui.row().classes("items-center gap-2"):
                     pos_label = ui.label().classes("text-caption text-weight-medium")
                     ui.button(
-                        "Help", icon="help_outline", on_click=help_drawer.toggle
+                        "Help", icon="help_outline", on_click=toggle_help_drawer
                     ).props("outline dense")
                     ui.button("Back to Home", on_click=handle_back_to_home).props(
                         "flat dense"
