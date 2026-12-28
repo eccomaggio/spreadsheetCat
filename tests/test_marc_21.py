@@ -43,7 +43,7 @@ def test_save_as_marc_files_artcats_creates_mrk_mrc_and_chu(tmp_path: Path) -> N
 
     assert mrk_path == tmp_path / "output" / "art_sample.mrk"
     assert mrc_path == tmp_path / "output" / "art_sample.mrc"
-    assert chu_path == tmp_path / "output" / "holdings_change_art_sample.CHU.xlsx"
+    assert chu_path == tmp_path / "output" / "holdingsupdate-art_sample.CHU.xlsx"
     assert mrk_path.is_file()
     assert mrc_path.is_file()
     assert chu_path.is_file()
@@ -63,8 +63,15 @@ def test_save_as_marc_files_artcats_creates_mrk_mrc_and_chu(tmp_path: Path) -> N
     wb = openpyxl.load_workbook(chu_path)
     ws = wb.active
     assert ws is not None
-    chu_rows = list(ws.iter_rows(values_only=True))
-    assert chu_rows == [("300123456", None, None, "LUO-DIG-Y", "Relocating to CSF", None)]
+    assert ws.title == "Recorded data"
+    assert ws["A1"].value == "Alma holdings information update form"
+    assert "WhenEmail" in wb.defined_names
+    assert "ContactEmail" in wb.defined_names
+    chu_rows = list(ws.iter_rows(min_row=3, max_col=6, values_only=True))
+    assert chu_rows == [
+        ("Barcode", "Library", "Location", "Item Policy", "Process", "Shelfmark"),
+        ("300123456", None, None, "LUO-DIG-Y", "Relocating to CSF", None),
+    ]
 
 
 def test_save_as_marc_files_strachan_creates_mrk_mrc_and_chu(tmp_path: Path) -> None:

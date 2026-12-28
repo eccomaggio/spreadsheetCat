@@ -7,13 +7,18 @@ import logging
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import openpyxl  # type: ignore
+import openpyxl.styles
+from openpyxl.utils import absolute_coordinate, quote_sheetname
+from openpyxl.workbook.defined_name import DefinedName
+from openpyxl.worksheet.worksheet import Worksheet  # type: ignore
 from pymarc import (
     Field,
     Indicators,
+    Leader,
     MARCWriter,
     Record as PyRecord,
     Subfield,
@@ -1945,7 +1950,7 @@ def apply_marc_logic(record: Record, mandatory_marc_fields: dict[str | int, bool
         returned_fields = check_if_mandatory(build_output, is_mandatory)
         if returned_fields:
             if builder.__name__ == "build_000":
-                pymarc_record.leader = returned_fields[0].value()
+                pymarc_record.leader = Leader(returned_fields[0].value())
             else:
                 for pyfield in returned_fields:
                     pymarc_record.add_ordered_field(pyfield)
@@ -1979,16 +1984,96 @@ def save_as_marc_files(
     return mrk_path, mrc_path, chu_path
 
 
-def write_chu_file(marc_records: list[Record], file_name_with_path: Path) -> Path:
+def write_chu_file(
+    marc_records: list[Record],
+    file_name_with_path: Path,
+    *,
+    initials: str = "PTW",
+    email: str = "paul.wakelin@bodleian.ox.ac.uk",
+) -> Path:
     chu_path = file_name_with_path.with_name(
-        f"holdings_change_{file_name_with_path.stem}.CHU.xlsx"
+        f"holdingsupdate-{file_name_with_path.stem}.CHU.xlsx"
     )
     chu_path.parent.mkdir(parents=True, exist_ok=True)
     wb = openpyxl.Workbook()
-    ws = wb.active
-    assert ws is not None
-    for record in marc_records:
-        ws.append([record.barcode, "", "", record.item_policy, "Relocating to CSF", ""])
+    ws: Worksheet = wb.active  # type: ignore[assignment]
+    ws.title = "Recorded data"
+
+    dark_blue = "24069B"
+    lighter_dark_blue = "366092"
+    light_cyan = "D2EEE7"
+
+    ws.merge_cells("A1:E1")
+    ws["A1"] = "Alma holdings information update form"
+
+    header_font = openpyxl.styles.Font(
+        name="Arial", size=16, bold=True, color=dark_blue
+    )
+    header_fill = openpyxl.styles.PatternFill(
+        start_color=light_cyan, end_color=light_cyan, fill_type="solid"
+    )
+    header_alignment = openpyxl.styles.Alignment(horizontal="center", vertical="center")
+
+    cell = ws["A1"]
+    cell.font = header_font
+    cell.fill = header_fill
+    cell.alignment = header_alignment
+    ws["F1"].fill = header_fill
+    ws.row_dimensions[1].height = 45
+
+    today = date.today().strftime("%d %b %Y")
+    ws["A2"] = f"Date: {today}"
+    ws["C2"] = "Initials:"
+    ws["C2"].alignment = openpyxl.styles.Alignment(horizontal="right")
+    ws["D2"] = initials
+    ws["E2"] = "Contact e-mail:"
+    ws["E2"].alignment = openpyxl.styles.Alignment(horizontal="right")
+    ws["F2"] = email
+    ws["G2"] = "(Always e-mail)"
+
+    named_ranges = {
+        "WhenEmail": "G2",
+        "ContactEmail": "F2",
+    }
+    for name, coord in named_ranges.items():
+        ref = f"{quote_sheetname(ws.title)}!{absolute_coordinate(coord)}"
+        wb.defined_names.add(DefinedName(name=name, attr_text=ref))
+
+    for col in ("A", "B", "C", "D", "E", "F"):
+        sub_cell = ws[f"{col}2"]
+        sub_cell.fill = header_fill
+        sub_cell.font = openpyxl.styles.Font(
+            name="Arial", size=8, bold=False, color=lighter_dark_blue
+        )
+    ws["G2"].fill = openpyxl.styles.PatternFill()
+    ws["G2"].font = openpyxl.styles.Font(
+        name="Arial", size=7, bold=False, color=lighter_dark_blue
+    )
+    ws.row_dimensions[2].height = 10
+
+    ws.column_dimensions["A"].width = 12
+    ws.column_dimensions["B"].width = 10
+    ws.column_dimensions["C"].width = 20
+    ws.column_dimensions["D"].width = 12
+    ws.column_dimensions["E"].width = 20
+    ws.column_dimensions["F"].width = 30
+
+    default_row_height = 13
+    headers = ["Barcode", "Library", "Location", "Item Policy", "Process", "Shelfmark"]
+    for col_idx, header in enumerate(headers, start=1):
+        hdr_cell = ws.cell(row=3, column=col_idx, value=header)
+        hdr_cell.font = openpyxl.styles.Font(name="Arial", bold=True, size=10)
+        hdr_cell.alignment = openpyxl.styles.Alignment(horizontal="left")
+    ws.row_dimensions[3].height = default_row_height
+
+    for row_idx, record in enumerate(marc_records, start=4):
+        chu_row = [record.barcode, "", "", record.item_policy, "Relocating to CSF", ""]
+        for col_idx, value in enumerate(chu_row, start=1):
+            data_cell = ws.cell(row=row_idx, column=col_idx, value=value)
+            data_cell.alignment = openpyxl.styles.Alignment(horizontal="left")
+            data_cell.font = openpyxl.styles.Font(name="Arial", bold=False, size=10)
+        ws.row_dimensions[row_idx].height = default_row_height
+
     wb.save(chu_path)
     return chu_path
 

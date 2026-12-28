@@ -1,0 +1,129 @@
+body {
+  background-color: #fafafa;
+  color: #1f2937;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 0.875rem;
+  line-height: 1.55;
+  margin: 0;
+  padding: 1rem 1.125rem;
+}
+
+h1 {
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: #111827;
+  margin: 0 0 0.75rem 0;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+h2 {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: #1e3a8a;
+  margin: 1.25rem 0 0.35rem 0;
+  padding: 0.35rem 0.6rem;
+  border-left: 3px solid transparent;
+  border-radius: 0 6px 6px 0;
+  transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease;
+}
+
+h2.active-help-heading {
+  background-color: #eff6ff;
+  border-left-color: #2563eb;
+  color: #1d4ed8;
+}
+
+h2.active-help-heading::after {
+  content: "Selected";
+  float: right;
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #1d4ed8;
+  background-color: #dbeafe;
+  padding: 0.1rem 0.45rem;
+  border-radius: 9999px;
+}
+
+.active-help-body {
+  background-color: #f8fafc;
+  border-left: 3px solid #93c5fd;
+  padding: 0.25rem 0.6rem;
+  margin-left: 0;
+  border-radius: 0 4px 4px 0;
+  transition: background-color 180ms ease, border-color 180ms ease;
+}
+
+h3, h4, h5, h6 {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: #374151;
+  margin: 1rem 0 0.25rem 0;
+  line-height: 1.35;
+}
+
+a:link, a:visited {
+  color: #2563eb;
+  text-decoration: none;
+}
+
+a:hover, a:focus {
+  text-decoration: underline;
+}
+
+p {
+  margin: 0 0 0.6rem 0;
+}
+
+ul {
+  padding-left: 1.25rem;
+  margin: 0.25rem 0 0.6rem 0;
+}
+
+li {
+  margin-bottom: 0.25rem;
+}
+
+pre, code, samp, kbd {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.8125rem;
+}
+
+code, kbd {
+  color: #1e293b;
+  background-color: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  padding: 0.05rem 0.3rem;
+  border-radius: 4px;
+}
+
+pre, blockquote {
+  background-color: #f3f4f6;
+  border-left: 3px solid #cbd5e1;
+  padding: 0.5rem 0.75rem;
+  margin: 0.6rem 0;
+  border-radius: 0 4px 4px 0;
+}
+
+pre {
+  overflow: auto;
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 0.6rem 0;
+}
+
+th, td {
+  border: 1px solid #e5e7eb;
+  padding: 0.35rem 0.5rem;
+  text-align: left;
+}
+
+th {
+  background-color: #f3f4f6;
+  font-weight: 600;
+}

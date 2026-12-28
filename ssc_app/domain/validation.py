@@ -2,8 +2,6 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime
 import re
 
-from pydantic import BaseModel, ConfigDict, field_validator
-
 from ssc_app.domain.models import (
     FieldValidationRule,
     ValidationKind,
@@ -158,6 +156,69 @@ def format_date_hint(value: str, rule: FieldValidationRule) -> str | None:
     return f"{_ordinal_day(dt.day)} {dt.strftime('%B')}, {dt.year}"
 
 
+def _isbn_group_publisher_len(group: str, rest: str) -> int | None:
+    if group == "0":
+        n = int(rest[:7])
+        if n <= 1999999:
+            return 2
+        if n <= 6999999:
+            return 3
+        if n <= 8499999:
+            return 4
+        if n <= 8999999:
+            return 5
+        if n <= 9499999:
+            return 6
+        return 7
+    if group == "1":
+        n = int(rest[:7])
+        if n <= 999999:
+            return 2
+        if n <= 3999999:
+            return 3
+        if n <= 5499999:
+            return 4
+        if n <= 8697999:
+            return 5
+        if n <= 9989999:
+            return 6
+        return 7
+    return None
+
+
+def _format_isbn10_core(core: str) -> str:
+    group = core[0]
+    body = core[1:-1]
+    check = core[-1]
+    pub_len = _isbn_group_publisher_len(group, body)
+    if pub_len is not None and pub_len < len(body):
+        return f"{group}-{body[:pub_len]}-{body[pub_len:]}-{check}"
+    return f"{group}-{body}-{check}"
+
+
+def format_isbn_hint(value: str, rule: FieldValidationRule) -> str | None:
+    if rule.kind != "isbn":
+        return None
+    stripped = value.strip()
+    if not stripped or validate_field_value(stripped, rule) is not None:
+        return None
+
+    normalized = stripped.replace("-", "").upper()
+    if len(normalized) == 10:
+        return _format_isbn10_core(normalized)
+    if len(normalized) == 13 and normalized[:3] in {"978", "979"}:
+        return f"{normalized[:3]}-{_format_isbn10_core(normalized[3:])}"
+    return None
+
+
+def format_field_hint(value: str, rule: FieldValidationRule) -> str | None:
+    if rule.kind == "date":
+        return format_date_hint(value, rule)
+    if rule.kind == "isbn":
+        return format_isbn_hint(value, rule)
+    return None
+
+
 SpecialFieldFn = Callable[[str, Mapping[str, str], ValidationSettings], dict[str, str]]
 
 
@@ -220,42 +281,3 @@ def apply_special_functions(
                     changed[target_col] = new_val
 
     return changed
-
-
-class MarcDraftRow(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
-
-    record_id: str
-    title_245_a: str
-    publication_year_264_c: str
-    barcode_852_p: str = ""
-
-    @field_validator("record_id")
-    @classmethod
-    def check_record_id(cls, v: str) -> str:
-        if not v:
-            raise ValueError("Record ID is required.")
-        return v
-
-    @field_validator("title_245_a")
-    @classmethod
-    def check_title(cls, v: str) -> str:
-        if not v:
-            raise ValueError("245 $a title cannot be empty.")
-        return v
-
-    @field_validator("publication_year_264_c")
-    @classmethod
-    def check_year(cls, v: str) -> str:
-        if not re.fullmatch(r"\d{4}", v):
-            raise ValueError("264 $c year must be a 4-digit year.")
-        return v
-
-    @field_validator("barcode_852_p")
-    @classmethod
-    def check_barcode(cls, v: str) -> str:
-        if v and not re.fullmatch(r"[367]\d{8}", v):
-            raise ValueError(
-                "852 $p barcode must be 9 digits beginning with 3, 6, or 7 when provided."
-            )
-        return v

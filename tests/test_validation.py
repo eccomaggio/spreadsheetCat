@@ -11,6 +11,8 @@ from ssc_app.domain.models import (
 from ssc_app.domain.validation import (
     apply_special_functions,
     format_date_hint,
+    format_field_hint,
+    format_isbn_hint,
     validate_field_value,
     validate_record,
     validate_records,
@@ -206,3 +208,19 @@ def test_apply_special_functions_send_to_pub_year() -> None:
         == {}
     )
     assert rec_invalid["pub_year"] == ""
+
+
+def test_format_isbn_hint() -> None:
+    isbn_rule = FieldValidationRule(kind="isbn")
+    assert format_isbn_hint("9780198500001", isbn_rule) == "978-0-19-850000-1"
+    assert format_isbn_hint("978-0-19-850000-1", isbn_rule) == "978-0-19-850000-1"
+    assert format_isbn_hint("019850000x", isbn_rule) == "0-19-850000-X"
+    assert format_isbn_hint("9781843560289", isbn_rule) == "978-1-84356-028-9"
+    assert format_isbn_hint("12345", isbn_rule) is None
+    assert format_isbn_hint("", isbn_rule) is None
+
+    assert format_field_hint("9780198500001", isbn_rule) == "978-0-19-850000-1"
+    assert (
+        format_field_hint("20250814", FieldValidationRule(kind="date"))
+        == "14th August, 2025"
+    )
