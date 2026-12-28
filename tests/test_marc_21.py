@@ -4,7 +4,7 @@ import openpyxl
 from pymarc import MARCReader
 
 from ssc_app.application.marc_21 import _resolve_marc_row, save_as_marc_files
-from ssc_app.domain.models import AllPatterns, PatternSettings
+from ssc_app.domain.models import AllPatterns, PatternSettings, UserContext
 
 PATTERN_DATA_DIR = Path(__file__).resolve().parent.parent / "ssc_app" / "pattern_data"
 
@@ -33,20 +33,34 @@ def test_save_as_marc_files_artcats_creates_mrk_mrc_and_chu(tmp_path: Path) -> N
         }
     ]
 
+    test_user = UserContext(
+        user_id="local_cataloger",
+        display_name="Local Cataloger",
+        initials="PW",
+        email="paul.wakelin@bodleian.ox.ac.uk",
+    )
     output_base = tmp_path / "output" / "art_sample"
-    mrk_path, mrc_path, chu_path = save_as_marc_files(
+    result = save_as_marc_files(
         rows,
         output_base,
         artcats,
         create_chu_file=True,
+        user=test_user,
     )
+    mrk_path = result.mrk_path
+    mrc_path = result.mrc_path
+    chu_path = result.chu_path
 
     assert mrk_path == tmp_path / "output" / "art_sample.mrk"
     assert mrc_path == tmp_path / "output" / "art_sample.mrc"
     assert chu_path == tmp_path / "output" / "holdingsupdate-art_sample.CHU.xlsx"
+    assert result.log_path == tmp_path / "output" / "art_sample.log"
     assert mrk_path.is_file()
     assert mrc_path.is_file()
     assert chu_path.is_file()
+    assert result.log_path.is_file()
+    assert any("033" in w for w in result.warnings)
+    assert "033" in result.log_path.read_text(encoding="utf-8")
 
     mrk_text = mrk_path.read_text(encoding="utf-8")
     assert "=245" in mrk_text
@@ -65,6 +79,8 @@ def test_save_as_marc_files_artcats_creates_mrk_mrc_and_chu(tmp_path: Path) -> N
     assert ws is not None
     assert ws.title == "Recorded data"
     assert ws["A1"].value == "Alma holdings information update form"
+    assert ws["D2"].value == "PW"
+    assert ws["F2"].value == "paul.wakelin@bodleian.ox.ac.uk"
     assert "WhenEmail" in wb.defined_names
     assert "ContactEmail" in wb.defined_names
     chu_rows = list(ws.iter_rows(min_row=3, max_col=6, values_only=True))
@@ -97,12 +113,15 @@ def test_save_as_marc_files_strachan_creates_mrk_mrc_and_chu(tmp_path: Path) -> 
     ]
 
     output_base = tmp_path / "output" / "strachan_sample"
-    mrk_path, mrc_path, chu_path = save_as_marc_files(
+    result = save_as_marc_files(
         rows,
         output_base,
         strachan,
         create_chu_file=True,
     )
+    mrk_path = result.mrk_path
+    mrc_path = result.mrc_path
+    chu_path = result.chu_path
 
     assert mrk_path.is_file()
     assert mrc_path.is_file()

@@ -514,6 +514,16 @@ def register_editor_page(
                     "color=warning"
                 )
 
+        with ui.dialog() as marc_report_dialog, ui.card().classes("w-full max-w-2xl"):
+            ui.label("MARC 21 Export Report").classes("text-h6")
+            marc_report_summary = ui.label().classes("text-body2 text-grey-8")
+            with ui.scroll_area().classes("w-full h-64 border rounded p-2 bg-grey-1"):
+                marc_report_list = ui.column().classes("w-full gap-1")
+            with ui.row().classes("w-full justify-end mt-2"):
+                ui.button("Close", on_click=marc_report_dialog.close).props(
+                    "color=primary"
+                )
+
         def on_clear_click() -> None:
             if active_record() is None:
                 ui.notify("No record to clear.", type="warning")
@@ -831,22 +841,39 @@ def register_editor_page(
                 output_dir, safe_stem = get_output_target()
                 output_base = output_dir / safe_stem
                 try:
-                    mrk_path, mrc_path, chu_path = save_as_marc_files(
+                    export_result = save_as_marc_files(
                         mapped_rows,
                         output_base,
                         settings,
                         create_chu_file=True,
+                        user=user,
                     )
                 except Exception as exc:
                     ui.notify(f"Failed to save MARC 21 files: {exc}", type="negative")
                     return
-                created = [mrk_path.name, mrc_path.name]
-                if chu_path is not None:
-                    created.append(chu_path.name)
-                ui.notify(
-                    f"Saved {', '.join(created)} to {output_base.parent}/",
-                    type="positive",
-                )
+                created = [
+                    export_result.mrk_path.name,
+                    export_result.mrc_path.name,
+                    export_result.log_path.name,
+                ]
+                if export_result.chu_path is not None:
+                    created.insert(2, export_result.chu_path.name)
+
+                if export_result.warnings:
+                    marc_report_summary.set_text(
+                        f"Saved {', '.join(created)} to {output_base.parent}/ "
+                        f"with {len(export_result.warnings)} warning(s):"
+                    )
+                    marc_report_list.clear()
+                    with marc_report_list:
+                        for msg in export_result.warnings:
+                            ui.label(f"• {msg}").classes("text-body2 text-orange-9")
+                    marc_report_dialog.open()
+                else:
+                    ui.notify(
+                        f"Saved {', '.join(created)} to {output_base.parent}/ (no warnings).",
+                        type="positive",
+                    )
 
             with ui.row().classes("items-center gap-1 mt-1"):
                 ui.button("First", on_click=lambda: go_to(0)).props("outline dense")

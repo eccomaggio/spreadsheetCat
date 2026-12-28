@@ -25,7 +25,7 @@ from pymarc import (
     TextWriter,
 )
 
-from ssc_app.domain.models import FieldValidationRule, PatternSettings
+from ssc_app.domain.models import FieldValidationRule, PatternSettings, UserContext
 from ssc_app.domain.validation import validate_field_value
 
 
@@ -742,11 +742,22 @@ def get_country_code(country:str, place:str, row_num:int) -> tuple[str, str, str
     city, state, tmp_country_code = get_city_and_state(place)
     if len(country) < 4 and country.lower() not in ("us", "usa", "uk"):
         country_code = country.lower()
-        print(f"Record: {row_num}: the country '{country}' may already have been converted to a Marc code. Please check.")
+        if country_code:
+            logger.warning(
+                f"Record {row_num + 1}: the country '{country}' may already have been converted to a MARC code. Please check."
+            )
     else:
         country_code = check_country(country)
+        if country.strip() and not country_code:
+            logger.warning(
+                f"Record {row_num + 1}: country '{country}' could not be identified."
+            )
     if country_code and country_code in code_can_be_expanded:
         country_code = tmp_country_code
+        if not country_code:
+            logger.warning(
+                f"Record {row_num + 1}: place '{place}' could not be matched to a state/city MARC code for '{country}'."
+            )
     return (city, state, country_code)
 
 
@@ -1835,7 +1846,9 @@ def add_period_if_necessary(title: str) -> str:
     return title
 
 
-def check_if_mandatory(result: Result, is_mandatory: bool) -> list[Field] | None:
+def check_if_mandatory(
+    result: Result, is_mandatory: bool, *, record_num: int | None = None
+) -> list[Field] | None:
     """
     silently suppresses optional fields if empty;
     stops with error if required field is empty
@@ -1850,7 +1863,8 @@ def check_if_mandatory(result: Result, is_mandatory: bool) -> list[Field] | None
                 if error_msg
                 else f"Data for required field {str(numeric_tag).zfill(3)} is required."
             )
-            logger.warning(msg)
+            prefix = f"Record {record_num}: " if record_num is not None else ""
+            logger.warning(f"{prefix}{msg}")
             # raise MissingFieldError(msg)
     elif result.is_ok:
         if isinstance(result.is_ok, list):
@@ -1960,7 +1974,9 @@ def apply_marc_logic(record: Record, mandatory_marc_fields: dict[str | int, bool
             )
         )
         build_output: Result = builder(record)
-        returned_fields = check_if_mandatory(build_output, is_mandatory)
+        returned_fields = check_if_mandatory(
+            build_output, is_mandatory, record_num=record.id + 1
+        )
         if returned_fields:
             if builder.__name__ == "build_000":
                 pymarc_record.leader = Leader(returned_fields[0].value())
@@ -1972,37 +1988,82 @@ def apply_marc_logic(record: Record, mandatory_marc_fields: dict[str | int, bool
     return pymarc_record
 
 
+@dataclass(frozen=True)
+class MarcExportResult:
+    mrk_path: Path
+    mrc_path: Path
+    chu_path: Path | None
+    log_path: Path
+    warnings: tuple[str, ...]
+
+
+class _WarningCollector(logging.Handler):
+    def __init__(self) -> None:
+        super().__init__(level=logging.WARNING)
+        self.messages: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.messages.append(self.format(record))
+
+
 def save_as_marc_files(
     rows_from_gui: list[dict[str, str]],
     file_name_with_path: Path,
     settings: PatternSettings,
     *,
     create_chu_file: bool = True,
-) -> tuple[Path, Path, Path | None]:
+    user: UserContext | None = None,
+) -> MarcExportResult:
     """
-    Saves the record set as .mrk & .mrc files;
+    Saves the record set as .mrk, .mrc, and .log files;
     depending on settings, also creates an excel CHU file
     for once the marc files have been uploaded to ALMA.
     """
     output_base = Path(file_name_with_path)
     output_base.parent.mkdir(parents=True, exist_ok=True)
-    records = parse_rows_into_records(rows_from_gui, settings)
-    marc_records = build_marc_records(records, settings.mandatory_marc_fields)
-    mrk_path, mrc_path = write_marc21_files(marc_records, output_base)
+    collector = _WarningCollector()
+    logger.addHandler(collector)
+    try:
+        records = parse_rows_into_records(rows_from_gui, settings)
+        marc_records = build_marc_records(records, settings.mandatory_marc_fields)
+        mrk_path, mrc_path = write_marc21_files(marc_records, output_base)
 
-    chu_path: Path | None = None
-    if create_chu_file:
-        chu_path = write_chu_file(records, output_base)
+        chu_path: Path | None = None
+        if create_chu_file:
+            chu_path = write_chu_file(
+                records,
+                output_base,
+                initials=user.initials if user is not None else "",
+                email=user.email if user is not None else "",
+            )
+    finally:
+        logger.removeHandler(collector)
 
-    return mrk_path, mrc_path, chu_path
+    log_path = output_base.with_suffix(".log")
+    log_lines = [
+        f"MARC 21 Export Log ({datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')})",
+        f"Records processed: {len(records)}",
+        f"Warnings: {len(collector.messages)}",
+        "",
+        *(collector.messages if collector.messages else ["No warnings."]),
+    ]
+    log_path.write_text("\n".join(log_lines) + "\n", encoding="utf-8")
+
+    return MarcExportResult(
+        mrk_path=mrk_path,
+        mrc_path=mrc_path,
+        chu_path=chu_path,
+        log_path=log_path,
+        warnings=tuple(collector.messages),
+    )
 
 
 def write_chu_file(
     marc_records: list[Record],
     file_name_with_path: Path,
     *,
-    initials: str = "PTW",
-    email: str = "paul.wakelin@bodleian.ox.ac.uk",
+    initials: str = "",
+    email: str = "",
 ) -> Path:
     chu_path = file_name_with_path.with_name(
         f"holdingsupdate-{file_name_with_path.stem}.CHU.xlsx"

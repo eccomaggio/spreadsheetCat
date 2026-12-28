@@ -14,6 +14,8 @@ async def bootstrap() -> None:
     user = UserContext(
         user_id="local_cataloger",
         display_name="Local Cataloger",
+        initials="PW",
+        email="paul.wakelin@bodleian.ox.ac.uk",
         groups=frozenset({"catalogers"}),
     )
     user_provider = LocalUserProvider(user=user)

@@ -5,7 +5,7 @@ import openpyxl
 from pymarc import MARCReader, Record as PyRecord
 
 from ssc_app.application.marc_21 import save_as_marc_files
-from ssc_app.domain.models import AllPatterns
+from ssc_app.domain.models import AllPatterns, UserContext
 from ssc_app.io.spreadsheet_loader import detect_pattern_name, load_spreadsheet_rows
 
 PATTERN_DATA_DIR = Path(__file__).resolve().parent.parent / "ssc_app" / "pattern_data"
@@ -102,12 +102,22 @@ def test_artcat_benchmark_structural_comparison(tmp_path: Path) -> None:
             }
         )
 
-    gen_mrk, gen_mrc, gen_chu = save_as_marc_files(
+    bench_user = UserContext(
+        user_id="bench",
+        display_name="Benchmark",
+        initials="PTW",
+        email="paul.wakelin@bodleian.ox.ac.uk",
+    )
+    export_result = save_as_marc_files(
         mapped_rows,
         tmp_path / "artcat_test_v1",
         settings,
         create_chu_file=True,
+        user=bench_user,
     )
+    gen_mrk = export_result.mrk_path
+    gen_mrc = export_result.mrc_path
+    gen_chu = export_result.chu_path
     assert gen_chu is not None
 
     # 1. Structural .mrc comparison

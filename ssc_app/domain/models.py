@@ -22,6 +22,8 @@ class UserContext(BaseModel):
 
     user_id: str
     display_name: str
+    initials: str = ""
+    email: str = ""
     groups: frozenset[str] = frozenset()
 
     def can_review(self, reviewer_group: str) -> bool:
