@@ -58,7 +58,7 @@ mandatory_marc_fields:
   "904": True  # authority Ox Local Record (boilerplate)
   "005": True  # timestamp (boilerplate)
   "008": True  # pub details
-  "033": True  # sale date
+  "033": True  # auction date
   "245": True  # title
   "264": True  # publisher & copyright
   "300": True  # physical description
@@ -71,4 +71,4 @@ mandatory_marc_fields:
   "500": False  # general notes
   "100": False  # artist
   "700": False  # author(s)
-  "852": False  # call number
+  "852": False  # call number / shelf mark

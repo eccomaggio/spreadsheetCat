@@ -519,7 +519,13 @@ def register_editor_page(
             marc_report_summary = ui.label().classes("text-body2 text-grey-8")
             with ui.scroll_area().classes("w-full h-64 border rounded p-2 bg-grey-1"):
                 marc_report_list = ui.column().classes("w-full gap-1")
-            with ui.row().classes("w-full justify-end mt-2"):
+            with ui.row().classes("w-full justify-end gap-2 mt-2"):
+                def open_mrk_from_report() -> None:
+                    marc_report_dialog.close()
+                    set_drawer_mode("mrk")
+                    help_drawer.show()
+
+                ui.button("View .mrk", on_click=open_mrk_from_report).props("outline")
                 ui.button("Close", on_click=marc_report_dialog.close).props(
                     "color=primary"
                 )
@@ -554,21 +560,60 @@ def register_editor_page(
 
         with help_drawer:
             with ui.row().classes("w-full items-center justify-between px-3 pt-2"):
-                ui.label("Help").classes("text-subtitle1 text-weight-bold")
+                if settings.gui.enable_marc:
+                    drawer_mode: ui.toggle | None = ui.toggle(
+                        {"help": "Help", "mrk": "MARC (.mrk)"}, value="help"
+                    ).props("dense no-caps unelevated")
+                else:
+                    drawer_mode = None
+                    ui.label("Help").classes("text-subtitle1 text-weight-bold")
                 ui.button(icon="close", on_click=help_drawer.toggle).props(
                     "flat dense round"
                 )
-            if help_html is not None:
-                help_frame = (
-                    ui.element("iframe")
-                    .props('id="ssc-pattern-help-frame"')
-                    .classes("w-full flex-1 border-0")
-                    .style("height: calc(100vh - 64px);")
-                )
-                help_frame._props["srcdoc"] = help_html
-            else:
-                ui.label("No help file is available for this pattern.").classes(
-                    "text-body2 text-grey-7 p-3"
+
+            with ui.column().classes("w-full flex-1 gap-0") as help_pane:
+                if help_html is not None:
+                    help_frame = (
+                        ui.element("iframe")
+                        .props('id="ssc-pattern-help-frame"')
+                        .classes("w-full flex-1 border-0")
+                        .style("height: calc(100vh - 64px);")
+                    )
+                    help_frame._props["srcdoc"] = help_html
+                else:
+                    ui.label("No help file is available for this pattern.").classes(
+                        "text-body2 text-grey-7 p-3"
+                    )
+
+            with ui.column().classes("w-full flex-1 p-2 gap-1") as mrk_pane:
+                mrk_filename_label = ui.label(
+                    "No .mrk file generated yet. Click 'Save as MARC 21' to generate one."
+                ).classes("text-caption text-grey-7")
+                with (
+                    ui.scroll_area()
+                    .classes("w-full flex-1 border rounded bg-white p-2")
+                    .style("height: calc(100vh - 104px);")
+                ):
+                    mrk_text_label = (
+                        ui.label("")
+                        .classes("text-xs text-grey-9")
+                        .style(
+                            "white-space: pre-wrap; "
+                            "font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;"
+                        )
+                    )
+            mrk_pane.visible = False
+
+            def set_drawer_mode(mode: str) -> None:
+                is_mrk = mode == "mrk"
+                help_pane.visible = not is_mrk
+                mrk_pane.visible = is_mrk
+                if drawer_mode is not None and drawer_mode.value != mode:
+                    drawer_mode.value = mode
+
+            if drawer_mode is not None:
+                drawer_mode.on_value_change(
+                    lambda e: set_drawer_mode(str(e.value or "help"))
                 )
 
         last_focused_field: str | None = None
@@ -859,6 +904,10 @@ def register_editor_page(
                 if export_result.chu_path is not None:
                     created.insert(2, export_result.chu_path.name)
 
+                mrk_text = export_result.mrk_path.read_text(encoding="utf-8")
+                mrk_filename_label.set_text(export_result.mrk_path.name)
+                mrk_text_label.set_text(mrk_text)
+
                 if export_result.warnings:
                     marc_report_summary.set_text(
                         f"Saved {', '.join(created)} to {output_base.parent}/ "
@@ -870,6 +919,8 @@ def register_editor_page(
                             ui.label(f"• {msg}").classes("text-body2 text-orange-9")
                     marc_report_dialog.open()
                 else:
+                    set_drawer_mode("mrk")
+                    help_drawer.show()
                     ui.notify(
                         f"Saved {', '.join(created)} to {output_base.parent}/ (no warnings).",
                         type="positive",
