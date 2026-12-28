@@ -2,6 +2,7 @@ from collections.abc import Mapping, Sequence
 import csv
 from io import BytesIO, StringIO
 from pathlib import Path
+import re
 from typing import Any
 
 import openpyxl
@@ -10,6 +11,8 @@ import xlrd
 from ssc_app.domain.models import AllPatterns, ColumnInfo
 
 SUPPORTED_EXTENSIONS = frozenset({".csv", ".tsv", ".txt", ".xlsx", ".xlsm", ".xls"})
+_EXCEL_ESCAPE_RE = re.compile(r"_x([0-9a-fA-F]{4})_")
+_CONTROL_WS_RE = re.compile(r"[\r\n\t]+")
 
 
 def _normalize_header(text: str) -> str:
@@ -19,7 +22,9 @@ def _normalize_header(text: str) -> str:
 def _cell_to_str(value: Any) -> str:
     if value is None:
         return ""
-    return str(value)
+    text = str(value)
+    text = _EXCEL_ESCAPE_RE.sub(lambda m: chr(int(m.group(1), 16)), text)
+    return _CONTROL_WS_RE.sub(" ", text)
 
 
 def _rows_to_headers_and_records(
@@ -52,7 +57,7 @@ def _load_delimited_rows(data: bytes, extension: str) -> list[list[str]]:
         delimiter = "\t" if "\t" in first_line or "," not in first_line else ","
 
     reader = csv.reader(StringIO(text), delimiter=delimiter)
-    return [row for row in reader]
+    return [[_cell_to_str(cell) for cell in row] for row in reader]
 
 
 def _load_openpyxl_rows(data: bytes) -> list[list[str]]:
