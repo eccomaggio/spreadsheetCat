@@ -8,6 +8,7 @@ import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
+import html
 from pathlib import Path
 
 import openpyxl  # type: ignore
@@ -2181,6 +2182,122 @@ def write_mrc_binaries(data: list[PyRecord], file_name: Path = Path("out.mrc")) 
         for record in data:
             writer.write(record)
         writer.close()
+
+
+_MRK_DATA_LINE_RE = re.compile(r"^(=[0-9]{3})\s{2}(.{2})(.*)$")
+_MRK_CTRL_LINE_RE = re.compile(r"^(=(?:LDR|00[0-9]))\s{2}(.*)$")
+_MRK_SUBFIELD_RE = re.compile(r"(\$[a-z0-9])")
+
+
+def _format_mrk_subfields_html(body: str) -> str:
+    parts = _MRK_SUBFIELD_RE.split(body)
+    rendered: list[str] = []
+    for part in parts:
+        if not part:
+            continue
+        if _MRK_SUBFIELD_RE.fullmatch(part):
+            rendered.append(f'<span class="mrk-sf">{html.escape(part)}</span>')
+        else:
+            rendered.append(html.escape(part))
+    return "".join(rendered)
+
+
+def format_mrk_as_html(mrk_text: str) -> str:
+    blocks = [block for block in re.split(r"\r?\n\s*\r?\n", mrk_text.strip()) if block.strip()]
+    total = len(blocks)
+    record_sections: list[str] = []
+
+    for idx, block in enumerate(blocks):
+        lines_html: list[str] = []
+        for raw_line in block.splitlines():
+            if ctrl_match := _MRK_CTRL_LINE_RE.match(raw_line):
+                tag, body = ctrl_match.groups()
+                prefix_html = f'<span class="mrk-tag">{html.escape(tag)}</span>'
+                value_html = html.escape(body)
+            elif data_match := _MRK_DATA_LINE_RE.match(raw_line):
+                tag, ind, body = data_match.groups()
+                prefix_html = (
+                    f'<span class="mrk-tag">{html.escape(tag)}</span>'
+                    f'  <span class="mrk-ind">{html.escape(ind)}</span>'
+                )
+                value_html = _format_mrk_subfields_html(body)
+            else:
+                prefix_html = ""
+                value_html = html.escape(raw_line)
+            lines_html.append(
+                f'<div class="mrk-line">'
+                f'<span class="mrk-prefix">{prefix_html}</span>'
+                f'<span class="mrk-value">{value_html}</span>'
+                f"</div>"
+            )
+
+        record_sections.append(
+            f'<section id="mrk-rec-{idx}" class="mrk-record">'
+            f'<div class="mrk-record-header">Record {idx + 1} of {total}</div>'
+            f'{"".join(lines_html)}'
+            f"</section>"
+        )
+
+    return (
+        "<!DOCTYPE html>\n"
+        '<html lang="en">\n'
+        "<head>\n"
+        '  <meta charset="utf-8">\n'
+        "  <style>\n"
+        "    * { box-sizing: border-box; }\n"
+        "    body.mrk-body {\n"
+        "      margin: 0;\n"
+        "      padding: 0.75rem;\n"
+        "      background-color: #f8fafc;\n"
+        "      color: #1f2937;\n"
+        '      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;\n'
+        "      font-size: 0.8rem;\n"
+        "      line-height: 1.45;\n"
+        "    }\n"
+        "    .mrk-record {\n"
+        "      background-color: #ffffff;\n"
+        "      border: 1px solid #e2e8f0;\n"
+        "      border-left: 3px solid #cbd5e1;\n"
+        "      border-radius: 6px;\n"
+        "      padding: 0.5rem 0.65rem;\n"
+        "      margin-bottom: 0.75rem;\n"
+        "      transition: border-color 180ms ease, background-color 180ms ease;\n"
+        "    }\n"
+        "    .mrk-record.mrk-record-active {\n"
+        "      border-color: #93c5fd;\n"
+        "      border-left: 4px solid #2563eb;\n"
+        "      background-color: #f8fbff;\n"
+        "    }\n"
+        "    .mrk-record-header {\n"
+        '      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;\n'
+        "      font-size: 0.72rem;\n"
+        "      font-weight: 600;\n"
+        "      text-transform: uppercase;\n"
+        "      letter-spacing: 0.04em;\n"
+        "      color: #64748b;\n"
+        "      margin-bottom: 0.35rem;\n"
+        "      padding-bottom: 0.25rem;\n"
+        "      border-bottom: 1px solid #f1f5f9;\n"
+        "    }\n"
+        "    .mrk-record.mrk-record-active .mrk-record-header { color: #1d4ed8; }\n"
+        "    .mrk-line {\n"
+        "      display: grid;\n"
+        "      grid-template-columns: 5.5rem minmax(0, 1fr);\n"
+        "      column-gap: 0.35rem;\n"
+        "      padding: 0.08rem 0;\n"
+        "    }\n"
+        "    .mrk-prefix { white-space: pre; }\n"
+        "    .mrk-tag { color: #1e3a8a; font-weight: 700; }\n"
+        "    .mrk-ind { color: #0f766e; font-weight: 600; }\n"
+        "    .mrk-value { min-width: 0; overflow-wrap: anywhere; word-break: break-word; }\n"
+        "    .mrk-sf { color: #b45309; font-weight: 700; }\n"
+        "  </style>\n"
+        "</head>\n"
+        '<body class="mrk-body">\n'
+        f'{"".join(record_sections)}\n'
+        "</body>\n"
+        "</html>\n"
+    )
 
 
 ## TODO: rethink this CLI version; not up-to-date

@@ -4,7 +4,7 @@ from typing import Any, Literal
 
 from nicegui import ui
 
-from ssc_app.application.marc_21 import save_as_marc_files
+from ssc_app.application.marc_21 import format_mrk_as_html, save_as_marc_files
 from ssc_app.domain.models import AllPatterns, PatternSettings, SessionConfig
 from ssc_app.domain.validation import (
     apply_special_functions,
@@ -458,6 +458,7 @@ def register_editor_page(
                     working_record = None
                     _export_current_records()
                     delete_confirm_dialog.close()
+                    mark_mrk_stale()
                     load_record()
                     ui.notify(
                         f"Deleted record and appended to {deleted_path.name}.",
@@ -508,6 +509,7 @@ def register_editor_page(
                     finally:
                         is_loading = False
                     clear_confirm_dialog.close()
+                    mark_mrk_stale()
                     ui.notify("Cleared input fields.", type="info")
 
                 ui.button("Clear", on_click=confirm_clear_fields).props(
@@ -524,6 +526,7 @@ def register_editor_page(
                     marc_report_dialog.close()
                     set_drawer_mode("mrk")
                     help_drawer.show()
+                    scroll_mrk_to_record(current_idx)
 
                 ui.button("View .mrk", on_click=open_mrk_from_report).props("outline")
                 ui.button("Close", on_click=marc_report_dialog.close).props(
@@ -586,15 +589,34 @@ def register_editor_page(
                     )
 
             with ui.column().classes("w-full flex-1 p-2 gap-1") as mrk_pane:
-                mrk_filename_label = ui.label(
-                    "No .mrk file generated yet. Click 'Save as MARC 21' to generate one."
-                ).classes("text-caption text-grey-7")
+                with ui.row().classes("w-full items-center justify-between gap-2"):
+                    mrk_filename_label = ui.label(
+                        "No .mrk file generated yet."
+                    ).classes("text-caption text-grey-7")
+                    mrk_view_toggle = ui.toggle(
+                        {"pretty": "Pretty", "raw": "Raw"}, value="pretty"
+                    ).props("dense no-caps unelevated")
+                mrk_stale_badge = (
+                    ui.badge("Out of date — click Save as MARC 21 to refresh", color="warning")
+                    .props("outline")
+                    .classes("self-start")
+                )
+                mrk_stale_badge.visible = False
+
+                mrk_pretty_frame = (
+                    ui.element("iframe")
+                    .props('id="ssc-mrk-pretty-frame"')
+                    .classes("w-full flex-1 border rounded bg-white")
+                    .style("height: calc(100vh - 132px);")
+                )
+                mrk_pretty_frame._props["srcdoc"] = format_mrk_as_html("")
+
                 with (
                     ui.scroll_area()
                     .classes("w-full flex-1 border rounded bg-white p-2")
-                    .style("height: calc(100vh - 104px);")
-                ):
-                    mrk_text_label = (
+                    .style("height: calc(100vh - 132px);")
+                ) as mrk_raw_scroll:
+                    mrk_raw_label = (
                         ui.label("")
                         .classes("text-xs text-grey-9")
                         .style(
@@ -602,7 +624,47 @@ def register_editor_page(
                             "font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;"
                         )
                     )
+                mrk_raw_scroll.visible = False
             mrk_pane.visible = False
+
+            has_exported_marc = False
+
+            def mark_mrk_stale() -> None:
+                if has_exported_marc:
+                    mrk_stale_badge.visible = True
+
+            def set_mrk_view(view: str) -> None:
+                is_pretty = view == "pretty"
+                mrk_pretty_frame.visible = is_pretty
+                mrk_raw_scroll.visible = not is_pretty
+                if mrk_view_toggle.value != view:
+                    mrk_view_toggle.value = view
+                if is_pretty and help_drawer.value and mrk_pane.visible and draft_record is None:
+                    scroll_mrk_to_record(current_idx)
+
+            mrk_view_toggle.on_value_change(
+                lambda e: set_mrk_view(str(e.value or "pretty"))
+            )
+
+            def scroll_mrk_to_record(target_idx: int) -> None:
+                if not help_drawer.value or not mrk_pane.visible or not mrk_pretty_frame.visible:
+                    return
+                ui.run_javascript(f"""
+                    try {{
+                        const frame = document.getElementById("ssc-mrk-pretty-frame");
+                        const doc = frame && (frame.contentDocument || (frame.contentWindow && frame.contentWindow.document));
+                        if (doc) {{
+                            doc.querySelectorAll(".mrk-record-active").forEach((el) => {{
+                                el.classList.remove("mrk-record-active");
+                            }});
+                            const target = doc.getElementById("mrk-rec-{target_idx}");
+                            if (target) {{
+                                target.classList.add("mrk-record-active");
+                                target.scrollIntoView({{ behavior: "smooth", block: "start" }});
+                            }}
+                        }}
+                    }} catch (_err) {{}}
+                """)
 
             def set_drawer_mode(mode: str) -> None:
                 is_mrk = mode == "mrk"
@@ -610,6 +672,8 @@ def register_editor_page(
                 mrk_pane.visible = is_mrk
                 if drawer_mode is not None and drawer_mode.value != mode:
                     drawer_mode.value = mode
+                if is_mrk and draft_record is None:
+                    scroll_mrk_to_record(current_idx)
 
             if drawer_mode is not None:
                 drawer_mode.on_value_change(
@@ -785,6 +849,8 @@ def register_editor_page(
                         update_field_bg(col.name, val)
                 finally:
                     is_loading = False
+                if draft_record is None and records:
+                    scroll_mrk_to_record(current_idx)
 
             async def _debounced_validate_field(
                 col_name: str, col_title: str, col_index: int
@@ -810,6 +876,7 @@ def register_editor_page(
                     rec[key] = text
 
                 update_field_bg(col_name, text)
+                mark_mrk_stale()
 
                 if is_validated_field(col_name):
                     cancel_field_validation(col_name)
@@ -877,6 +944,7 @@ def register_editor_page(
                 load_record()
 
             def on_save_as_marc21() -> None:
+                nonlocal has_exported_marc
                 if not save_current_record(notify=False):
                     return
                 if not records:
@@ -905,8 +973,14 @@ def register_editor_page(
                     created.insert(2, export_result.chu_path.name)
 
                 mrk_text = export_result.mrk_path.read_text(encoding="utf-8")
+                has_exported_marc = True
+                mrk_stale_badge.visible = False
                 mrk_filename_label.set_text(export_result.mrk_path.name)
-                mrk_text_label.set_text(mrk_text)
+                mrk_raw_label.set_text(mrk_text)
+                mrk_pretty_frame._props["srcdoc"] = format_mrk_as_html(mrk_text)
+                mrk_pretty_frame.update()
+                if view_marc_btn is not None:
+                    view_marc_btn.visible = True
 
                 if export_result.warnings:
                     marc_report_summary.set_text(
@@ -921,10 +995,18 @@ def register_editor_page(
                 else:
                     set_drawer_mode("mrk")
                     help_drawer.show()
+                    scroll_mrk_to_record(current_idx)
                     ui.notify(
                         f"Saved {', '.join(created)} to {output_base.parent}/ (no warnings).",
                         type="positive",
                     )
+
+            def on_view_as_marc() -> None:
+                set_drawer_mode("mrk")
+                help_drawer.show()
+                scroll_mrk_to_record(current_idx)
+
+            view_marc_btn: ui.button | None = None
 
             with ui.row().classes("items-center gap-1 mt-1"):
                 ui.button("First", on_click=lambda: go_to(0)).props("outline dense")
@@ -945,6 +1027,10 @@ def register_editor_page(
                     ui.button("Save as MARC 21", on_click=on_save_as_marc21).props(
                         "outline dense"
                     )
+                    view_marc_btn = ui.button(
+                        "View as MARC", on_click=on_view_as_marc
+                    ).props("outline dense")
+                    view_marc_btn.visible = False
                 ui.button("Clear", on_click=on_clear_click).props(
                     "color=warning outline dense"
                 )

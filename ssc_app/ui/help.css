@@ -127,3 +127,77 @@ th {
   background-color: #f3f4f6;
   font-weight: 600;
 }
+
+/* Prettified .mrk viewer */
+body.mrk-body {
+  background-color: #f8fafc;
+  padding: 0.75rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.mrk-record {
+  background-color: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-left: 3px solid #cbd5e1;
+  border-radius: 6px;
+  padding: 0.5rem 0.65rem;
+  margin-bottom: 0.75rem;
+  transition: border-color 180ms ease, background-color 180ms ease;
+}
+
+.mrk-record.mrk-record-active {
+  border-color: #93c5fd;
+  border-left: 4px solid #2563eb;
+  background-color: #f8fbff;
+}
+
+.mrk-record-header {
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #64748b;
+  margin-bottom: 0.35rem;
+  padding-bottom: 0.25rem;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.mrk-record.mrk-record-active .mrk-record-header {
+  color: #1d4ed8;
+}
+
+.mrk-line {
+  display: grid;
+  grid-template-columns: 6.1rem minmax(0, 1fr);
+  column-gap: 0.35rem;
+  padding: 0.05rem 0;
+}
+
+.mrk-prefix {
+  white-space: pre;
+  user-select: text;
+}
+
+.mrk-tag {
+  color: #1e3a8a;
+  font-weight: 700;
+}
+
+.mrk-ind {
+  color: #0f766e;
+  font-weight: 600;
+}
+
+.mrk-value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.mrk-sf {
+  color: #b45309;
+  font-weight: 700;
+}

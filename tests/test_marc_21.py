@@ -3,7 +3,11 @@ from pathlib import Path
 import openpyxl
 from pymarc import MARCReader
 
-from ssc_app.application.marc_21 import _resolve_marc_row, save_as_marc_files
+from ssc_app.application.marc_21 import (
+    _resolve_marc_row,
+    format_mrk_as_html,
+    save_as_marc_files,
+)
 from ssc_app.domain.models import AllPatterns, PatternSettings, UserContext
 
 PATTERN_DATA_DIR = Path(__file__).resolve().parent.parent / "ssc_app" / "pattern_data"
@@ -166,3 +170,24 @@ pattern:
         settings,
     )
     assert resolved == {"title": "Sample Title", "pub_year": "1999"}
+
+
+def test_format_mrk_as_html_renders_records_and_escapes_content() -> None:
+    sample_mrk = (
+        "=LDR  00665nam a22002173i 4500\n"
+        "=005  20261228120000.0\n"
+        "=245  00$aA <Sample> & Title$bSubtitle\n\n"
+        "=LDR  00500nam a22001803i 4500\n"
+        "=245  14$aThe Second Book\n"
+    )
+    rendered = format_mrk_as_html(sample_mrk)
+
+    assert 'id="mrk-rec-0"' in rendered
+    assert 'id="mrk-rec-1"' in rendered
+    assert "Record 1 of 2" in rendered
+    assert "Record 2 of 2" in rendered
+    assert '<span class="mrk-tag">=245</span>' in rendered
+    assert '<span class="mrk-ind">00</span>' in rendered
+    assert '<span class="mrk-sf">$a</span>' in rendered
+    assert '<span class="mrk-sf">$b</span>' in rendered
+    assert "A &lt;Sample&gt; &amp; Title" in rendered
