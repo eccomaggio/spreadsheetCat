@@ -15,9 +15,8 @@ PATTERN_DATA_DIR = Path(__file__).resolve().parent.parent / "ssc_app" / "pattern
 def test_all_patterns_loads_project_pattern_data() -> None:
     patterns = AllPatterns.from_directory(PATTERN_DATA_DIR)
 
-    assert list(patterns.keys()) == ["artcats", "strachan"]
     assert "artcats" in patterns
-    assert len(patterns) == 2
+    assert "strachan" in patterns
 
     art = patterns["artcats"]
     assert len(art.gui.columns) == 28

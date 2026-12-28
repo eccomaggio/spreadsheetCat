@@ -516,6 +516,14 @@ _UI_EDITOR_HEAD_HTML = """
     }));
   }
 
+  function slugifyTitleToName(title) {
+    return String(title || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "_")
+      .replace(/_+/g, "_")
+      .replace(/^_+|_+$/g, "");
+  }
+
   function escHtml(s) {
     return String(s)
       .replace(/&/g, "&amp;")
@@ -602,10 +610,6 @@ _UI_EDITOR_HEAD_HTML = """
     titleInput.className = "ssc-inline-input ssc-inline-title";
     titleInput.value = item.title;
     titleInput.placeholder = "Display title";
-    titleInput.addEventListener("input", (e) => {
-      item.title = e.target.value;
-      emitState();
-    });
     card.appendChild(titleInput);
 
     const row2 = document.createElement("div");
@@ -616,8 +620,22 @@ _UI_EDITOR_HEAD_HTML = """
     nameInput.className = "ssc-inline-input";
     nameInput.value = item.name;
     nameInput.placeholder = "internal_name";
+
+    titleInput.addEventListener("input", (e) => {
+      item.title = e.target.value;
+      if (!item._nameCustom) {
+        const derived = slugifyTitleToName(item.title);
+        if (derived) {
+          item.name = derived;
+          nameInput.value = derived;
+        }
+      }
+      emitState();
+    });
+
     nameInput.addEventListener("input", (e) => {
       item.name = e.target.value;
+      item._nameCustom = e.target.value.trim().length > 0;
       emitState();
     });
     row2.appendChild(nameInput);
