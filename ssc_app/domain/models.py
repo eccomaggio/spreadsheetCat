@@ -35,6 +35,43 @@ class FileRecord(BaseModel):
     status: WorkflowStatus = WorkflowStatus.DRAFT
     updated_at: datetime
 
+MARC_INPUT_FIELDS: frozenset[str] = frozenset(
+    {
+        "sublib",
+        "langs",
+        "isbn",
+        "title",
+        "tr_title",
+        "subtitle",
+        "tr_subtitle",
+        "parallel_title",
+        "tr_parallel_title",
+        "parallel_subtitle",
+        "tr_parallel_subtitle",
+        "country_name",
+        "place",
+        "publisher",
+        "pub_year",
+        "copyright",
+        "pagination",
+        "size",
+        "illustrations",
+        "series_title",
+        "series_enum",
+        "volume",
+        "notes",
+        "sales_code",
+        "sale_dates",
+        "hol_notes",
+        "donation",
+        "barcode",
+        "authors",
+        "artist",
+        "call_number",
+    }
+)
+
+
 @dataclass(frozen=True)
 class ColumnInfo:
     number: int
@@ -46,11 +83,12 @@ class ColumnInfo:
     name: str
     title: str
     traits: tuple[str, ...]
+    marc_field: str = ""
 
 
 class Columns:
     def __init__(self, rows: Iterable[Sequence[Any]]) -> None:
-        # Column values: row_span, col_span, start_row, start_col, widget-type, name, title, [traits]
+        # Column values: row_span, col_span, start_row, start_col, widget-type, name, title, [traits], [marc_field]
         self._columns = tuple(
             ColumnInfo(
                 number,
@@ -62,6 +100,7 @@ class Columns:
                 values[5],
                 values[6],
                 tuple(values[7]),
+                str(values[8]).strip() if len(values) > 8 and values[8] is not None else "",
             )
             for number, values in enumerate(rows)
         )
@@ -210,7 +249,6 @@ class PatternSettings:
     name: str
     gui: GuiSettings
     validation: ValidationSettings
-    csv_to_marc_mappings: list[Any] = field(default_factory=list)
     mandatory_marc_fields: dict[str, bool] = field(default_factory=dict)
     help_file: Path | None = None
     combos: dict[str, tuple[str, ...]] | None = None
@@ -238,6 +276,16 @@ class PatternSettings:
         )
         validation = ValidationSettings.from_columns(columns)
 
+        if gui.enable_marc:
+            for col in columns:
+                if col.marc_field == "ignore":
+                    continue
+                target = col.marc_field or col.name
+                if target not in MARC_INPUT_FIELDS:
+                    raise ValueError(
+                        f"Column {col.name!r} maps to unknown MARC field {target!r}"
+                    )
+
         raw_marc = raw.get("mandatory_marc_fields", {})
         mandatory_marc = {
             str(tag).zfill(3): bool(is_mandatory)
@@ -256,7 +304,6 @@ class PatternSettings:
             name=pattern["name"],
             gui=gui,
             validation=validation,
-            csv_to_marc_mappings=list(raw.get("csv_to_marc_mappings", [])),
             mandatory_marc_fields=mandatory_marc,
             help_file=help_file,
             combos=combos,

@@ -5,7 +5,7 @@ import from / export to csv / excel files
 
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -894,6 +894,18 @@ def create_date_list(dates_raw: str) -> list[str]:
     return dates
 
 
+def _resolve_marc_row(
+    row: Mapping[str, str], settings: PatternSettings
+) -> dict[str, str]:
+    resolved: dict[str, str] = {}
+    for col in settings.gui.columns:
+        if col.marc_field == "ignore":
+            continue
+        target = col.marc_field or col.name
+        resolved[target] = row.get(col.name, "")
+    return resolved
+
+
 def parse_rows_into_records(
     sheet: list[dict[str, str]],
     settings: PatternSettings,
@@ -905,8 +917,9 @@ def parse_rows_into_records(
         if not any(v.strip() for v in row.values()):
             logger.warning(f"Row {row_num} is empty.")
             continue
+        resolved = _resolve_marc_row(row, settings)
         record = parse_row(
-            row,
+            resolved,
             row_num,
             current_time,
             settings,

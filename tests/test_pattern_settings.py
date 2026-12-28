@@ -118,6 +118,52 @@ pattern:
         AllPatterns.from_directory(tmp_path)
 
 
+def test_column_info_marc_field_mapping_and_validation(tmp_path: Path) -> None:
+    valid_yaml = """\
+pattern:
+  name: custom_marc
+  gui:
+    column_count: 3
+    nav_position: bottom
+    help_position: right
+    show_table_view: false
+    enable_marc: true
+    column_info:
+      - [1, 1, 0, 0, line, title, Title, [req], ""]
+      - [1, 1, 0, 1, line, publication_year, Publication Year, [], pub_year]
+      - [1, 1, 0, 2, line, internal_tag, Internal Tag, [], ignore]
+"""
+    valid_path = tmp_path / "custom_marc_settings.yaml"
+    valid_path.write_text(valid_yaml, encoding="utf-8")
+    loaded = PatternSettings.from_yaml(valid_path)
+    assert loaded.gui.columns["title"].marc_field == ""
+    assert loaded.gui.columns["publication_year"].marc_field == "pub_year"
+    assert loaded.gui.columns["internal_tag"].marc_field == "ignore"
+
+    invalid_yaml = """\
+pattern:
+  name: bad_marc
+  gui:
+    column_count: 1
+    nav_position: bottom
+    help_position: right
+    show_table_view: false
+    enable_marc: true
+    column_info:
+      - [1, 1, 0, 0, line, nonexistent_field, Bad, []]
+"""
+    bad_path = tmp_path / "bad_marc_settings.yaml"
+    bad_path.write_text(invalid_yaml, encoding="utf-8")
+    with pytest.raises(ValueError, match="unknown MARC field"):
+        PatternSettings.from_yaml(bad_path)
+
+    non_marc_yaml = invalid_yaml.replace("enable_marc: true", "enable_marc: false")
+    non_marc_path = tmp_path / "non_marc_settings.yaml"
+    non_marc_path.write_text(non_marc_yaml, encoding="utf-8")
+    non_marc = PatternSettings.from_yaml(non_marc_path)
+    assert non_marc.gui.enable_marc is False
+
+
 def test_for_unknown_columns_computes_grid_layout() -> None:
     headers = [f"Field {i + 1}" for i in range(8)]
     settings = PatternSettings.for_unknown_columns(headers)

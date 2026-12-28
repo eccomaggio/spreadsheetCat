@@ -7,7 +7,7 @@ pattern:
     show_table_view: False
     enable_marc:  True
     column_info:
-    # row_span, col_span, start_row, start_col, widget-type, name, title, [traits]
+    # row_span, col_span, start_row, start_col, widget-type, name, title, [traits], [marc_field ("" = same as name, "ignore" = exclude from MARC)]
     # Characteristics:
     # req = validation.required_fields
     # isbn | barcode | year | date | int = validation.field_rules (format validation)
@@ -48,8 +48,6 @@ pattern:
       - [3, 3, 9, 3, text, hol_notes, HOL notes, []]
       - [1, 4, 16, 0, line, donation, Donor note, [diagnostic_donor]]
       - [1, 2, 16, 4, line, barcode, Barcode, [req, clear, unique, override, submit, barcode]]
-
-csv_to_marc_mappings: []
 
 mandatory_marc_fields:
   "000": True  # Leader

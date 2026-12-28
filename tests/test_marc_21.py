@@ -3,8 +3,8 @@ from pathlib import Path
 import openpyxl
 from pymarc import MARCReader
 
-from ssc_app.application.marc_21 import save_as_marc_files
-from ssc_app.domain.models import AllPatterns
+from ssc_app.application.marc_21 import _resolve_marc_row, save_as_marc_files
+from ssc_app.domain.models import AllPatterns, PatternSettings
 
 PATTERN_DATA_DIR = Path(__file__).resolve().parent.parent / "ssc_app" / "pattern_data"
 
@@ -117,3 +117,33 @@ def test_save_as_marc_files_strachan_creates_mrk_mrc_and_chu(tmp_path: Path) -> 
     assert "Matisse" in rec["100"].value()
     assert rec["852"] is not None
     assert "STR 123" in rec["852"].value()
+
+
+def test_resolve_marc_row_honors_aliases_and_ignore(tmp_path: Path) -> None:
+    yaml_text = """\
+pattern:
+  name: aliased
+  gui:
+    column_count: 3
+    nav_position: bottom
+    help_position: right
+    show_table_view: false
+    enable_marc: true
+    column_info:
+      - [1, 1, 0, 0, line, title, Title, [req], ""]
+      - [1, 1, 0, 1, line, publication_year, Year, [], pub_year]
+      - [1, 1, 0, 2, line, notes, Internal, [], ignore]
+"""
+    path = tmp_path / "aliased_settings.yaml"
+    path.write_text(yaml_text, encoding="utf-8")
+    settings = PatternSettings.from_yaml(path)
+
+    resolved = _resolve_marc_row(
+        {
+            "title": "Sample Title",
+            "publication_year": "1999",
+            "notes": "Should be ignored",
+        },
+        settings,
+    )
+    assert resolved == {"title": "Sample Title", "pub_year": "1999"}

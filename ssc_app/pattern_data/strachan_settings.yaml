@@ -25,25 +25,6 @@ pattern:
       - [2, 2, 6, 2, text, hol_notes, Holding note, [clear]]
       - [1, 2, 7, 4, line, barcode, Barcode, [req, clear, unique, override, submit, barcode]]
 
-csv_to_marc_mappings:
-  - 0
-  - 1
-  - 2
-  - 3
-  - 15
-  - 5
-  - 4
-  - 6
-  - 7
-  - 8
-  - 9
-  - 10
-  - 11
-  - 14
-  - 16
-  - 12
-  - 13
-
 mandatory_marc_fields:
   "000": True
   "040": True  # cataloguing source: Oxford (boilerplate)
