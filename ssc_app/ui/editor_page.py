@@ -1006,6 +1006,11 @@ def register_editor_page(
                 help_drawer.show()
                 scroll_mrk_to_record(current_idx)
 
+            def on_edit_ui() -> None:
+                if not save_current_record(notify=False):
+                    return
+                ui.navigate.to(f"/editor/session/{session_id}/ui")
+
             view_marc_btn: ui.button | None = None
 
             with ui.row().classes("items-center gap-1 mt-1"):
@@ -1037,6 +1042,7 @@ def register_editor_page(
                 ui.button("Delete", on_click=on_delete_click).props(
                     "color=negative outline dense"
                 )
+                ui.button("Edit UI", on_click=on_edit_ui).props("outline dense")
                 ui.button("Close", on_click=on_close_click).props("outline dense")
                 skip_preexisting_checkbox = ui.checkbox(
                     "Skip checks for pre-existing records", value=False

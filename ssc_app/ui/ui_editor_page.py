@@ -1,0 +1,1185 @@
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+import json
+from pathlib import Path
+import re
+from typing import Any, Literal
+
+from nicegui import ui
+from nicegui.events import GenericEventArguments
+
+from ssc_app.domain.models import (
+    AllPatterns,
+    Columns,
+    GuiSettings,
+    PatternSettings,
+    SessionConfig,
+    ValidationSettings,
+)
+from ssc_app.ports.auth import UserProvider
+
+MIN_GRID_COLUMNS = 1
+MAX_GRID_COLUMNS = 12
+MAX_GRID_ROWS = 40
+_PATTERN_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+_VALID_WIDGET_TYPES = ("line", "text", "combo")
+
+
+@dataclass
+class EditableColumn:
+    number: int
+    name: str
+    title: str
+    widget_type: str
+    start_row: int
+    start_col: int
+    row_span: int
+    col_span: int
+    in_holding: bool = False
+
+
+def validate_new_pattern_name(
+    raw_name: str,
+    existing_names: Iterable[str],
+    pattern_data_dir: Path,
+) -> str | None:
+    name = raw_name.strip()
+    if not name:
+        return "Pattern name is required."
+    if name == "unknown":
+        return "'unknown' is reserved and cannot be used."
+    if not _PATTERN_NAME_RE.fullmatch(name):
+        return "Use lowercase letters, numbers, and underscores only (start with a letter)."
+    if name in set(existing_names):
+        return f"Pattern '{name}' already exists; choose a different name."
+    if (pattern_data_dir / f"{name}_settings.yaml").exists():
+        return f"Settings file '{name}_settings.yaml' already exists; choose a different name."
+    return None
+
+
+def has_grid_overlap(
+    items: Sequence[EditableColumn],
+    candidate_idx: int,
+    start_row: int,
+    start_col: int,
+    row_span: int,
+    col_span: int,
+) -> bool:
+    r_end = start_row + row_span
+    c_end = start_col + col_span
+    for idx, other in enumerate(items):
+        if idx == candidate_idx or other.in_holding:
+            continue
+        o_r_end = other.start_row + other.row_span
+        o_c_end = other.start_col + other.col_span
+        if (
+            start_row < o_r_end
+            and r_end > other.start_row
+            and start_col < o_c_end
+            and c_end > other.start_col
+        ):
+            return True
+    return False
+
+
+def resolve_grid_resize_overlaps(
+    items: list[EditableColumn], column_count: int
+) -> list[str]:
+    """Ensure all placed items fit within column_count without overlaps; move collisions to holding."""
+    cols = max(MIN_GRID_COLUMNS, min(MAX_GRID_COLUMNS, column_count))
+    occupied: set[tuple[int, int]] = set()
+    moved_to_holding: list[str] = []
+
+    for item in items:
+        if item.in_holding:
+            continue
+        item.col_span = max(1, min(cols, item.col_span))
+        item.row_span = max(1, item.row_span)
+        if item.start_col + item.col_span > cols or item.start_row + item.row_span > MAX_GRID_ROWS:
+            item.in_holding = True
+            moved_to_holding.append(item.title or item.name)
+            continue
+
+        cells = [
+            (r, c)
+            for r in range(item.start_row, item.start_row + item.row_span)
+            for c in range(item.start_col, item.start_col + item.col_span)
+        ]
+        if any(cell in occupied for cell in cells):
+            item.in_holding = True
+            moved_to_holding.append(item.title or item.name)
+        else:
+            occupied.update(cells)
+
+    return moved_to_holding
+
+
+def pack_columns_into_grid(items: list[EditableColumn], column_count: int) -> None:
+    cols = max(MIN_GRID_COLUMNS, min(MAX_GRID_COLUMNS, column_count))
+    occupied: set[tuple[int, int]] = set()
+    row = 0
+    col = 0
+
+    for item in items:
+        item.in_holding = False
+        item.col_span = max(1, min(cols, item.col_span))
+        item.row_span = max(1, item.row_span)
+
+        while True:
+            if col + item.col_span > cols:
+                row += 1
+                col = 0
+                continue
+            fits = all(
+                (r, c) not in occupied
+                for r in range(row, row + item.row_span)
+                for c in range(col, col + item.col_span)
+            )
+            if fits:
+                break
+            col += 1
+
+        item.start_row = row
+        item.start_col = col
+        for r in range(row, row + item.row_span):
+            for c in range(col, col + item.col_span):
+                occupied.add((r, c))
+
+        col += item.col_span
+        if col >= cols:
+            row += 1
+            col = 0
+
+
+def build_pattern_settings_from_drafts(
+    pattern_name: str,
+    column_count: int,
+    items: Sequence[EditableColumn],
+    *,
+    nav_position: Literal["top", "bottom", "left", "right"] = "bottom",
+    help_position: Literal["left", "right", "bottom"] = "right",
+    show_table_view: bool = False,
+) -> PatternSettings:
+    if not (MIN_GRID_COLUMNS <= column_count <= MAX_GRID_COLUMNS):
+        raise ValueError(
+            f"column_count must be between {MIN_GRID_COLUMNS} and {MAX_GRID_COLUMNS}."
+        )
+    if not items:
+        raise ValueError("At least one column is required.")
+
+    holding_items = [item.title or item.name for item in items if item.in_holding]
+    if holding_items:
+        raise ValueError(
+            "Return all fields from the holding area to the grid before saving: "
+            + ", ".join(holding_items)
+        )
+
+    seen_names: set[str] = set()
+    raw_rows: list[list[object]] = []
+    for idx, item in enumerate(items):
+        clean_name = item.name.strip()
+        clean_title = item.title.strip() or clean_name
+        if not clean_name:
+            raise ValueError(f"Column {idx + 1} must have a non-empty name.")
+        if clean_name in seen_names:
+            raise ValueError(f"Duplicate column name: {clean_name!r}.")
+        seen_names.add(clean_name)
+
+        widget_type = (
+            item.widget_type if item.widget_type in _VALID_WIDGET_TYPES else "text"
+        )
+        col_span = max(1, min(column_count, item.col_span))
+        start_col = max(0, min(column_count - col_span, item.start_col))
+        start_row = max(0, item.start_row)
+        row_span = max(1, item.row_span)
+
+        if has_grid_overlap(items, idx, start_row, start_col, row_span, col_span):
+            raise ValueError(f"Column {clean_name!r} overlaps another field.")
+
+        raw_rows.append(
+            [
+                row_span,
+                col_span,
+                start_row,
+                start_col,
+                widget_type,
+                clean_name,
+                clean_title,
+                [],
+            ]
+        )
+
+    columns = Columns(raw_rows)
+    gui = GuiSettings(
+        column_count=column_count,
+        nav_position=nav_position,
+        help_position=help_position,
+        show_table_view=show_table_view,
+        enable_marc=False,
+        columns=columns,
+    )
+    validation = ValidationSettings.from_columns(columns)
+    return PatternSettings(
+        name=pattern_name.strip(),
+        gui=gui,
+        validation=validation,
+    )
+
+
+def _suggest_pattern_name(
+    base_name: str,
+    existing_names: Iterable[str],
+    pattern_data_dir: Path,
+) -> str:
+    existing = set(existing_names)
+    stem = "custom_pattern" if base_name == "unknown" else f"{base_name}_custom"
+    candidate = stem
+    suffix = 2
+    while (
+        candidate in existing
+        or (pattern_data_dir / f"{candidate}_settings.yaml").exists()
+    ):
+        candidate = f"{stem}_{suffix}"
+        suffix += 1
+    return candidate
+
+
+_UI_EDITOR_HEAD_HTML = """
+<style>
+  .ssc-ui-workspace {
+    display: flex;
+    gap: 14px;
+    align-items: flex-start;
+    width: 100%;
+  }
+  .ssc-grid-scroll {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: auto;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    background: #f8fafc;
+    padding: 10px;
+  }
+  .ssc-grid-canvas {
+    position: relative;
+    display: grid;
+    gap: 6px;
+    width: 100%;
+    min-height: 440px;
+    user-select: none;
+  }
+  .ssc-bg-cell {
+    border: 1px dashed #cbd5e1;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.55);
+    min-height: 78px;
+    pointer-events: none;
+  }
+  .ssc-field-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 6px 8px 14px 8px;
+    background: #ffffff;
+    border: 1.5px solid #94a3b8;
+    border-radius: 7px;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+    min-width: 0;
+    min-height: 0;
+    z-index: 2;
+    transition: box-shadow 120ms ease, border-color 120ms ease;
+  }
+  .ssc-field-card:hover {
+    border-color: #2563eb;
+    box-shadow: 0 3px 10px rgba(37, 99, 235, 0.14);
+  }
+  .ssc-field-card.ssc-dragging {
+    opacity: 0.55;
+  }
+  .ssc-card-grip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    cursor: grab;
+    padding-bottom: 2px;
+    border-bottom: 1px solid #f1f5f9;
+    font-size: 11px;
+    color: #64748b;
+  }
+  .ssc-card-grip:active {
+    cursor: grabbing;
+  }
+  .ssc-inline-input {
+    width: 100%;
+    border: 1px solid #e2e8f0;
+    border-radius: 4px;
+    padding: 2px 5px;
+    font-size: 12px;
+    color: #0f172a;
+    background: #f8fafc;
+    min-width: 0;
+  }
+  .ssc-inline-input:focus {
+    outline: none;
+    border-color: #2563eb;
+    background: #ffffff;
+  }
+  .ssc-inline-title {
+    font-weight: 600;
+  }
+  .ssc-inline-row {
+    display: flex;
+    gap: 4px;
+    align-items: center;
+  }
+  .ssc-inline-select {
+    border: 1px solid #e2e8f0;
+    border-radius: 4px;
+    padding: 2px 4px;
+    font-size: 11px;
+    background: #f8fafc;
+    color: #334155;
+  }
+  .ssc-resize-handle {
+    position: absolute;
+    right: 3px;
+    bottom: 3px;
+    width: 14px;
+    height: 14px;
+    cursor: nwse-resize;
+    border-right: 2.5px solid #64748b;
+    border-bottom: 2.5px solid #64748b;
+    border-radius: 0 0 3px 0;
+    opacity: 0.7;
+  }
+  .ssc-resize-handle:hover {
+    border-color: #2563eb;
+    opacity: 1;
+  }
+  .ssc-ghost {
+    border-radius: 7px;
+    pointer-events: none;
+    z-index: 1;
+  }
+  .ssc-ghost-valid {
+    background: rgba(37, 99, 235, 0.14);
+    border: 2px dashed #2563eb;
+  }
+  .ssc-ghost-invalid {
+    background: rgba(220, 38, 38, 0.14);
+    border: 2px dashed #dc2626;
+  }
+  .ssc-holding-zone {
+    width: 280px;
+    flex: 0 0 280px;
+    min-height: 440px;
+    border: 2px dashed #cbd5e1;
+    border-radius: 8px;
+    background: #f1f5f9;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .ssc-holding-zone.ssc-holding-over {
+    border-color: #2563eb;
+    background: #eff6ff;
+  }
+  .ssc-holding-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: #334155;
+  }
+  .ssc-holding-sub {
+    font-size: 11px;
+    color: #64748b;
+    margin-bottom: 4px;
+  }
+  .ssc-hold-btn {
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    border-radius: 4px;
+    padding: 0 5px;
+    font-size: 10px;
+    cursor: pointer;
+    color: #475569;
+  }
+  .ssc-hold-btn:hover {
+    border-color: #2563eb;
+    color: #2563eb;
+  }
+  .ssc-del-btn {
+    border: 1px solid #fecaca;
+    background: #ffffff;
+    border-radius: 4px;
+    padding: 0 5px;
+    font-size: 10px;
+    cursor: pointer;
+    color: #dc2626;
+  }
+  .ssc-del-btn:hover {
+    background: #fef2f2;
+    border-color: #dc2626;
+  }
+  .ssc-holding-stub {
+    padding: 6px 8px;
+    background: #ffffff;
+    border: 1.5px solid #94a3b8;
+    border-radius: 6px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+  }
+  .ssc-holding-stub-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: #0f172a;
+  }
+  .ssc-holding-stub-name {
+    font-size: 11px;
+    color: #64748b;
+  }
+  .ssc-holding-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .ssc-add-btn {
+    border: 1px solid #2563eb;
+    background: #ffffff;
+    border-radius: 4px;
+    padding: 2px 8px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    color: #2563eb;
+  }
+  .ssc-add-btn:hover {
+    background: #eff6ff;
+  }
+  .ssc-drag-floating {
+    position: fixed;
+    pointer-events: none;
+    z-index: 9999;
+    opacity: 0.9;
+    box-shadow: 0 10px 25px rgba(15, 23, 42, 0.22);
+    transform: rotate(1deg);
+  }
+</style>
+<script>
+(function() {
+  if (window.__sscUiEditorInit) return;
+  window.__sscUiEditorInit = true;
+
+  let state = { cols: 4, maxRows: 40, items: [] };
+  let dragState = null;
+
+  function visibleRowCount() {
+    let maxRow = 5;
+    for (const it of state.items) {
+      if (!it.in_holding) {
+        maxRow = Math.max(maxRow, it.start_row + it.row_span + 2);
+      }
+    }
+    return Math.min(state.maxRows, Math.max(6, maxRow));
+  }
+
+  function hasOverlap(idx, sr, sc, rs, cs) {
+    const rEnd = sr + rs;
+    const cEnd = sc + cs;
+    for (let i = 0; i < state.items.length; i++) {
+      if (i === idx) continue;
+      const o = state.items[i];
+      if (o.in_holding) continue;
+      if (sr < o.start_row + o.row_span && rEnd > o.start_row &&
+          sc < o.start_col + o.col_span && cEnd > o.start_col) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function isValidPlacement(idx, sr, sc, rs, cs) {
+    if (sr < 0 || sc < 0 || rs < 1 || cs < 1) return false;
+    if (sc + cs > state.cols) return false;
+    if (sr + rs > state.maxRows) return false;
+    return !hasOverlap(idx, sr, sc, rs, cs);
+  }
+
+  function emitState() {
+    const host = document.getElementById("ssc-ui-editor-host");
+    if (!host) return;
+    host.dispatchEvent(new CustomEvent("gridchange", {
+      detail: { items: state.items }
+    }));
+  }
+
+  function escHtml(s) {
+    return String(s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function buildCard(item, idx, isHolding) {
+    const card = document.createElement("div");
+    card.className = isHolding ? "ssc-field-card ssc-holding-stub" : "ssc-field-card";
+    card.dataset.idx = String(idx);
+    if (!isHolding) {
+      card.style.gridRow = `${item.start_row + 1} / span ${item.row_span}`;
+      card.style.gridColumn = `${item.start_col + 1} / span ${item.col_span}`;
+    }
+
+    const grip = document.createElement("div");
+    grip.className = "ssc-card-grip";
+    const meta = document.createElement("span");
+    meta.textContent = isHolding
+      ? `:: #${idx + 1}`
+      : `:: #${idx + 1} · r${item.start_row},c${item.start_col} (${item.col_span}x${item.row_span})`;
+    grip.appendChild(meta);
+
+    const gripActions = document.createElement("div");
+    gripActions.style.display = "flex";
+    gripActions.style.gap = "4px";
+
+    if (!isHolding) {
+      const holdBtn = document.createElement("button");
+      holdBtn.type = "button";
+      holdBtn.className = "ssc-hold-btn";
+      holdBtn.textContent = "Hold →";
+      holdBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
+      holdBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        item.in_holding = true;
+        render();
+        emitState();
+      });
+      gripActions.appendChild(holdBtn);
+    }
+
+    if (state.items.length > 1) {
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "ssc-del-btn";
+      delBtn.textContent = "×";
+      delBtn.title = "Delete field";
+      delBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
+      delBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        state.items.splice(idx, 1);
+        state.items.forEach((it, i) => { it.number = i; });
+        render();
+        emitState();
+      });
+      gripActions.appendChild(delBtn);
+    }
+
+    grip.appendChild(gripActions);
+    grip.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      startDrag(e, idx, "move", card);
+    });
+    card.appendChild(grip);
+
+    if (isHolding) {
+      const stubTitle = document.createElement("div");
+      stubTitle.className = "ssc-holding-stub-title";
+      stubTitle.textContent = item.title || "(untitled)";
+      card.appendChild(stubTitle);
+
+      const stubName = document.createElement("div");
+      stubName.className = "ssc-holding-stub-name";
+      stubName.textContent = item.name || "(no name)";
+      card.appendChild(stubName);
+      return card;
+    }
+
+    const titleInput = document.createElement("input");
+    titleInput.type = "text";
+    titleInput.className = "ssc-inline-input ssc-inline-title";
+    titleInput.value = item.title;
+    titleInput.placeholder = "Display title";
+    titleInput.addEventListener("input", (e) => {
+      item.title = e.target.value;
+      emitState();
+    });
+    card.appendChild(titleInput);
+
+    const row2 = document.createElement("div");
+    row2.className = "ssc-inline-row";
+
+    const nameInput = document.createElement("input");
+    nameInput.type = "text";
+    nameInput.className = "ssc-inline-input";
+    nameInput.value = item.name;
+    nameInput.placeholder = "internal_name";
+    nameInput.addEventListener("input", (e) => {
+      item.name = e.target.value;
+      emitState();
+    });
+    row2.appendChild(nameInput);
+
+    const typeSelect = document.createElement("select");
+    typeSelect.className = "ssc-inline-select";
+    for (const wt of ["line", "text", "combo"]) {
+      const opt = document.createElement("option");
+      opt.value = wt;
+      opt.textContent = wt;
+      if (item.widget_type === wt) opt.selected = true;
+      typeSelect.appendChild(opt);
+    }
+    typeSelect.addEventListener("change", (e) => {
+      item.widget_type = e.target.value;
+      emitState();
+    });
+    row2.appendChild(typeSelect);
+    card.appendChild(row2);
+
+    if (!isHolding) {
+      const handle = document.createElement("div");
+      handle.className = "ssc-resize-handle";
+      handle.title = "Drag to resize";
+      handle.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        startDrag(e, idx, "resize", card);
+      });
+      card.appendChild(handle);
+    }
+
+    return card;
+  }
+
+  function cellFromPoint(clientX, clientY) {
+    const canvas = document.getElementById("ssc-grid-canvas");
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) {
+      return null;
+    }
+    const rows = visibleRowCount();
+    const colW = rect.width / state.cols;
+    const rowH = rect.height / rows;
+    const col = Math.max(0, Math.min(state.cols - 1, Math.floor((clientX - rect.left) / colW)));
+    const row = Math.max(0, Math.min(state.maxRows - 1, Math.floor((clientY - rect.top) / rowH)));
+    return { row, col, colW, rowH };
+  }
+
+  function isOverHolding(clientX, clientY) {
+    const hold = document.getElementById("ssc-holding-zone");
+    if (!hold) return false;
+    const r = hold.getBoundingClientRect();
+    return clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom;
+  }
+
+  function updateGhost(sr, sc, rs, cs, valid) {
+    const ghost = document.getElementById("ssc-grid-ghost");
+    if (!ghost) return;
+    if (sr === null) {
+      ghost.style.display = "none";
+      return;
+    }
+    ghost.style.display = "block";
+    ghost.style.gridRow = `${sr + 1} / span ${rs}`;
+    ghost.style.gridColumn = `${sc + 1} / span ${cs}`;
+    ghost.className = "ssc-ghost " + (valid ? "ssc-ghost-valid" : "ssc-ghost-invalid");
+  }
+
+  function startDrag(e, idx, mode, cardEl) {
+    const item = state.items[idx];
+    const rect = cardEl.getBoundingClientRect();
+    cardEl.classList.add("ssc-dragging");
+
+    let floatingEl = null;
+    if (mode === "move") {
+      floatingEl = cardEl.cloneNode(true);
+      floatingEl.classList.remove("ssc-dragging");
+      floatingEl.classList.add("ssc-drag-floating");
+      floatingEl.style.width = `${rect.width}px`;
+      floatingEl.style.left = `${rect.left}px`;
+      floatingEl.style.top = `${rect.top}px`;
+      document.body.appendChild(floatingEl);
+    }
+
+    dragState = {
+      idx,
+      mode,
+      startX: e.clientX,
+      startY: e.clientY,
+      offsetX: e.clientX - rect.left,
+      offsetY: e.clientY - rect.top,
+      floatingEl,
+      origRow: item.start_row,
+      origCol: item.start_col,
+      origRowSpan: item.row_span,
+      origColSpan: item.col_span,
+      origHolding: item.in_holding,
+      targetRow: item.start_row,
+      targetCol: item.start_col,
+      targetRowSpan: item.row_span,
+      targetColSpan: item.col_span,
+      targetHolding: item.in_holding,
+      valid: true,
+    };
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+  }
+
+  function onPointerMove(e) {
+    if (!dragState) return;
+    const item = state.items[dragState.idx];
+    const holdEl = document.getElementById("ssc-holding-zone");
+
+    if (dragState.floatingEl) {
+      dragState.floatingEl.style.left = `${e.clientX - dragState.offsetX}px`;
+      dragState.floatingEl.style.top = `${e.clientY - dragState.offsetY}px`;
+    }
+
+    if (dragState.mode === "move") {
+      if (isOverHolding(e.clientX, e.clientY)) {
+        dragState.targetHolding = true;
+        dragState.valid = true;
+        if (holdEl) holdEl.classList.add("ssc-holding-over");
+        updateGhost(null);
+        return;
+      }
+      if (holdEl) holdEl.classList.remove("ssc-holding-over");
+      const cell = cellFromPoint(e.clientX, e.clientY);
+      if (!cell) {
+        dragState.valid = false;
+        updateGhost(null);
+        return;
+      }
+      dragState.targetHolding = false;
+      const cs = Math.min(item.col_span, state.cols);
+      const sc = Math.max(0, Math.min(state.cols - cs, cell.col));
+      const sr = cell.row;
+      const valid = isValidPlacement(dragState.idx, sr, sc, item.row_span, cs);
+      dragState.targetRow = sr;
+      dragState.targetCol = sc;
+      dragState.targetRowSpan = item.row_span;
+      dragState.targetColSpan = cs;
+      dragState.valid = valid;
+      updateGhost(sr, sc, item.row_span, cs, valid);
+    } else if (dragState.mode === "resize") {
+      const cell = cellFromPoint(e.clientX, e.clientY);
+      if (!cell) return;
+      const newCs = Math.max(1, Math.min(state.cols - item.start_col, cell.col - item.start_col + 1));
+      const newRs = Math.max(1, Math.min(state.maxRows - item.start_row, cell.row - item.start_row + 1));
+      dragState.targetRow = item.start_row;
+      dragState.targetCol = item.start_col;
+      dragState.targetRowSpan = newRs;
+      dragState.targetColSpan = newCs;
+      dragState.valid = true;
+      updateGhost(item.start_row, item.start_col, newRs, newCs, true);
+    }
+  }
+
+  function onPointerUp() {
+    window.removeEventListener("pointermove", onPointerMove);
+    window.removeEventListener("pointerup", onPointerUp);
+    const holdEl = document.getElementById("ssc-holding-zone");
+    if (holdEl) holdEl.classList.remove("ssc-holding-over");
+    updateGhost(null);
+
+    if (!dragState) return;
+    if (dragState.floatingEl && dragState.floatingEl.parentNode) {
+      dragState.floatingEl.parentNode.removeChild(dragState.floatingEl);
+    }
+    const item = state.items[dragState.idx];
+    if (dragState.valid) {
+      item.in_holding = dragState.targetHolding;
+      if (!item.in_holding) {
+        item.start_row = dragState.targetRow;
+        item.start_col = dragState.targetCol;
+        item.row_span = dragState.targetRowSpan;
+        item.col_span = dragState.targetColSpan;
+
+        if (dragState.mode === "resize") {
+          const rEnd = item.start_row + item.row_span;
+          const cEnd = item.start_col + item.col_span;
+          for (let i = 0; i < state.items.length; i++) {
+            if (i === dragState.idx) continue;
+            const other = state.items[i];
+            if (other.in_holding) continue;
+            if (
+              item.start_row < other.start_row + other.row_span &&
+              rEnd > other.start_row &&
+              item.start_col < other.start_col + other.col_span &&
+              cEnd > other.start_col
+            ) {
+              other.in_holding = true;
+            }
+          }
+        }
+      }
+      emitState();
+    }
+    dragState = null;
+    render();
+  }
+
+  function render() {
+    const host = document.getElementById("ssc-ui-editor-host");
+    if (!host) return;
+    host.innerHTML = "";
+
+    const workspace = document.createElement("div");
+    workspace.className = "ssc-ui-workspace";
+
+    const scroll = document.createElement("div");
+    scroll.className = "ssc-grid-scroll";
+
+    const rows = visibleRowCount();
+    const canvas = document.createElement("div");
+    canvas.id = "ssc-grid-canvas";
+    canvas.className = "ssc-grid-canvas";
+    canvas.style.gridTemplateColumns = `repeat(${state.cols}, minmax(120px, 1fr))`;
+    canvas.style.gridTemplateRows = `repeat(${rows}, minmax(78px, auto))`;
+
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < state.cols; c++) {
+        const bg = document.createElement("div");
+        bg.className = "ssc-bg-cell";
+        bg.style.gridRow = String(r + 1);
+        bg.style.gridColumn = String(c + 1);
+        canvas.appendChild(bg);
+      }
+    }
+
+    const ghost = document.createElement("div");
+    ghost.id = "ssc-grid-ghost";
+    ghost.className = "ssc-ghost";
+    ghost.style.display = "none";
+    canvas.appendChild(ghost);
+
+    state.items.forEach((item, idx) => {
+      if (!item.in_holding) {
+        canvas.appendChild(buildCard(item, idx, false));
+      }
+    });
+
+    scroll.appendChild(canvas);
+    workspace.appendChild(scroll);
+
+    const holding = document.createElement("div");
+    holding.id = "ssc-holding-zone";
+    holding.className = "ssc-holding-zone";
+
+    const hHeader = document.createElement("div");
+    hHeader.className = "ssc-holding-header";
+    const hTitle = document.createElement("div");
+    hTitle.className = "ssc-holding-title";
+    const holdingCount = state.items.filter((it) => it.in_holding).length;
+    hTitle.textContent = `Holding Area (${holdingCount})`;
+    hHeader.appendChild(hTitle);
+
+    const addBtn = document.createElement("button");
+    addBtn.type = "button";
+    addBtn.className = "ssc-add-btn";
+    addBtn.textContent = "+ Add Field";
+    addBtn.addEventListener("click", () => {
+      const existingNames = new Set(state.items.map((it) => String(it.name || "").trim()));
+      let idx = state.items.length + 1;
+      while (existingNames.has(`col_${idx}`)) {
+        idx += 1;
+      }
+      state.items.push({
+        number: state.items.length,
+        name: `col_${idx}`,
+        title: `Column ${idx}`,
+        widget_type: "text",
+        start_row: 0,
+        start_col: 0,
+        row_span: 1,
+        col_span: 1,
+        in_holding: true,
+      });
+      render();
+      emitState();
+    });
+    hHeader.appendChild(addBtn);
+    holding.appendChild(hHeader);
+
+    const hSub = document.createElement("div");
+    hSub.className = "ssc-holding-sub";
+    hSub.textContent = "Drag fields here temporarily while rearranging. All fields must be returned before saving.";
+    holding.appendChild(hSub);
+
+    state.items.forEach((item, idx) => {
+      if (item.in_holding) {
+        holding.appendChild(buildCard(item, idx, true));
+      }
+    });
+
+    workspace.appendChild(holding);
+    host.appendChild(workspace);
+  }
+
+  window.__sscUiEditorRender = function(nextState) {
+    state = nextState;
+    render();
+  };
+
+  window.__sscGetUiState = function() {
+    return state;
+  };
+
+  window.__sscSetGridCols = function(nextCols) {
+    state.cols = Math.max(1, Math.min(12, Number(nextCols) || 1));
+    const occupied = new Set();
+    const moved = [];
+    for (const item of state.items) {
+      if (item.in_holding) continue;
+      if (item.start_col + item.col_span > state.cols || item.start_row + item.row_span > state.maxRows) {
+        item.in_holding = true;
+        moved.push(item.title || item.name);
+        continue;
+      }
+      let collides = false;
+      for (let r = item.start_row; r < item.start_row + item.row_span; r++) {
+        for (let c = item.start_col; c < item.start_col + item.col_span; c++) {
+          if (occupied.has(`${r},${c}`)) {
+            collides = true;
+            break;
+          }
+        }
+        if (collides) break;
+      }
+      if (collides) {
+        item.in_holding = true;
+        moved.push(item.title || item.name);
+      } else {
+        for (let r = item.start_row; r < item.start_row + item.row_span; r++) {
+          for (let c = item.start_col; c < item.start_col + item.col_span; c++) {
+            occupied.add(`${r},${c}`);
+          }
+        }
+      }
+    }
+    render();
+    emitState();
+    return moved;
+  };
+})();
+</script>
+"""
+
+
+def register_ui_editor_page(
+    user_provider: UserProvider,
+    all_patterns: AllPatterns,
+    active_sessions: dict[str, SessionConfig],
+    pattern_data_dir: Path,
+) -> None:
+    @ui.page("/editor/session/{session_id}/ui")
+    async def ui_editor_page(session_id: str) -> None:
+        ui.add_head_html(_UI_EDITOR_HEAD_HTML)
+        user = await user_provider.get_current_user()
+        session_config = active_sessions.get(session_id)
+        if session_config is None:
+            with ui.column().classes("w-full max-w-2xl mx-auto mt-12 items-center gap-3"):
+                ui.label("Session not found.").classes("text-h6")
+                ui.button("Back to Home", on_click=lambda: ui.navigate.to("/")).props(
+                    "color=primary"
+                )
+            return
+
+        base_settings = session_config.settings
+        if base_settings is None and session_config.pattern_name in all_patterns:
+            base_settings = all_patterns[session_config.pattern_name]
+        if base_settings is None:
+            with ui.column().classes("w-full max-w-2xl mx-auto mt-12 items-center gap-3"):
+                ui.label("No pattern settings available to edit.").classes("text-body1")
+                ui.button(
+                    "Back to Editor",
+                    on_click=lambda: ui.navigate.to(f"/editor/session/{session_id}"),
+                ).props("color=primary")
+            return
+
+        draft_cols: list[EditableColumn] = [
+            EditableColumn(
+                number=col.number,
+                name=col.name,
+                title=col.title,
+                widget_type=col.widget_type
+                if col.widget_type in _VALID_WIDGET_TYPES
+                else "text",
+                start_row=col.start_row,
+                start_col=col.start_col,
+                row_span=col.row_span,
+                col_span=col.col_span,
+                in_holding=False,
+            )
+            for col in base_settings.gui.columns
+        ]
+        grid_cols = max(
+            MIN_GRID_COLUMNS,
+            min(MAX_GRID_COLUMNS, base_settings.gui.column_count),
+        )
+        resolve_grid_resize_overlaps(draft_cols, grid_cols)
+
+        def _serialize_state() -> dict[str, Any]:
+            return {
+                "cols": grid_cols,
+                "maxRows": MAX_GRID_ROWS,
+                "items": [
+                    {
+                        "number": c.number,
+                        "name": c.name,
+                        "title": c.title,
+                        "widget_type": c.widget_type,
+                        "start_row": c.start_row,
+                        "start_col": c.start_col,
+                        "row_span": c.row_span,
+                        "col_span": c.col_span,
+                        "in_holding": c.in_holding,
+                    }
+                    for c in draft_cols
+                ],
+            }
+
+        def sync_js_state() -> None:
+            payload = json.dumps(_serialize_state())
+            ui.run_javascript(f"window.__sscUiEditorRender({payload});")
+
+        def _apply_incoming_items(incoming: object) -> None:
+            if not isinstance(incoming, list):
+                return
+            updated: list[EditableColumn] = []
+            for idx, raw in enumerate(incoming):
+                if not isinstance(raw, dict):
+                    continue
+                wt = str(raw.get("widget_type", "text"))
+                if wt not in _VALID_WIDGET_TYPES:
+                    wt = "text"
+                updated.append(
+                    EditableColumn(
+                        number=idx,
+                        name=str(raw.get("name", f"col_{idx + 1}")),
+                        title=str(raw.get("title", f"Column {idx + 1}")),
+                        widget_type=wt,
+                        start_row=max(0, int(raw.get("start_row", 0))),
+                        start_col=max(0, int(raw.get("start_col", 0))),
+                        row_span=max(1, int(raw.get("row_span", 1))),
+                        col_span=max(1, int(raw.get("col_span", 1))),
+                        in_holding=bool(raw.get("in_holding", False)),
+                    )
+                )
+            draft_cols[:] = updated
+
+        def on_grid_change(e: GenericEventArguments) -> None:
+            detail = e.args
+            if isinstance(detail, list) and detail:
+                detail = detail[0]
+            if not isinstance(detail, dict):
+                return
+            _apply_incoming_items(detail.get("items"))
+
+        def on_grid_cols_change(new_val: object) -> None:
+            nonlocal grid_cols
+            if new_val is None:
+                return
+            clamped = max(
+                MIN_GRID_COLUMNS, min(MAX_GRID_COLUMNS, int(float(str(new_val))))
+            )
+            if clamped != grid_cols:
+                grid_cols = clamped
+                ui.run_javascript(f"window.__sscSetGridCols({clamped});")
+
+        def on_auto_pack() -> None:
+            pack_columns_into_grid(draft_cols, grid_cols)
+            sync_js_state()
+
+        with ui.column().classes("w-full max-w-7xl mx-auto gap-3 px-3 py-2"):
+            with ui.row().classes("w-full items-center justify-between flex-wrap gap-2"):
+                ui.label(
+                    f"Edit UI Layout — {session_config.pattern_name} ({user.display_name})"
+                ).classes("text-h6")
+                with ui.row().classes("items-center gap-2"):
+                    pattern_name_input = ui.input(
+                        label="New Pattern Name",
+                        value=_suggest_pattern_name(
+                            base_settings.name, all_patterns, pattern_data_dir
+                        ),
+                    ).props("dense outlined")
+                    ui.number(
+                        label="Grid Columns (1–12)",
+                        value=grid_cols,
+                        min=MIN_GRID_COLUMNS,
+                        max=MAX_GRID_COLUMNS,
+                        step=1,
+                        precision=0,
+                        on_change=lambda e: on_grid_cols_change(e.value),
+                    ).props("dense outlined").classes("w-36")
+                    ui.button("Auto-pack Grid", on_click=on_auto_pack).props(
+                        "outline dense"
+                    )
+
+                    async def on_save_pattern() -> None:
+                        latest = await ui.run_javascript(
+                            "return window.__sscGetUiState();", timeout=3.0
+                        )
+                        if isinstance(latest, dict):
+                            _apply_incoming_items(latest.get("items"))
+
+                        name = str(pattern_name_input.value or "").strip()
+                        name_err = validate_new_pattern_name(
+                            name, all_patterns, pattern_data_dir
+                        )
+                        if name_err is not None:
+                            ui.notify(name_err, type="warning")
+                            return
+
+                        try:
+                            new_settings = build_pattern_settings_from_drafts(
+                                name,
+                                grid_cols,
+                                draft_cols,
+                                nav_position=base_settings.gui.nav_position,
+                                help_position=base_settings.gui.help_position,
+                                show_table_view=base_settings.gui.show_table_view,
+                            )
+                            yaml_path = pattern_data_dir / f"{name}_settings.yaml"
+                            new_settings.save_yaml(yaml_path)
+                            reloaded = PatternSettings.from_yaml(yaml_path)
+                        except ValueError as exc:
+                            ui.notify(str(exc), type="warning")
+                            return
+                        except OSError as exc:
+                            ui.notify(f"Could not save pattern: {exc}", type="negative")
+                            return
+
+                        all_patterns[name] = reloaded
+                        active_sessions[session_id] = SessionConfig.from_settings(
+                            reloaded,
+                            records=session_config.records,
+                            source_filename=session_config.source_filename,
+                        )
+                        ui.notify(f"Saved pattern '{name}'.", type="positive")
+                        ui.navigate.to(f"/editor/session/{session_id}")
+
+                    ui.button("Save & Return to Editor", on_click=on_save_pattern).props(
+                        "color=positive dense"
+                    )
+                    ui.button(
+                        "Cancel",
+                        on_click=lambda: ui.navigate.to(f"/editor/session/{session_id}"),
+                    ).props("outline dense")
+
+            ui.label(
+                "Drag fields by their header to move, drag the bottom-right corner to resize, "
+                "or edit titles/names directly inside each card."
+            ).classes("text-caption text-grey-7")
+
+            grid_host = (
+                ui.element("div")
+                .props('id="ssc-ui-editor-host"')
+                .classes("w-full")
+            )
+            grid_host.on("gridchange", on_grid_change, args=["detail"])
+
+        ui.timer(0.05, sync_js_state, once=True)

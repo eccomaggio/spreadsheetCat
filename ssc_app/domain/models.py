@@ -344,6 +344,47 @@ class PatternSettings:
             validation=validation,
         )
 
+    def to_yaml_dict(self) -> dict[str, Any]:
+        col_rows: list[list[Any]] = []
+        for col in self.gui.columns:
+            entry: list[Any] = [
+                col.row_span,
+                col.col_span,
+                col.start_row,
+                col.start_col,
+                col.widget_type,
+                col.name,
+                col.title,
+                list(col.traits),
+            ]
+            if col.marc_field:
+                entry.append(col.marc_field)
+            col_rows.append(entry)
+
+        data: dict[str, Any] = {
+            "pattern": {
+                "name": self.name,
+                "gui": {
+                    "column_count": self.gui.column_count,
+                    "nav_position": self.gui.nav_position,
+                    "help_position": self.gui.help_position,
+                    "show_table_view": self.gui.show_table_view,
+                    "enable_marc": self.gui.enable_marc,
+                    "column_info": col_rows,
+                },
+            }
+        }
+        if self.mandatory_marc_fields:
+            data["mandatory_marc_fields"] = dict(self.mandatory_marc_fields)
+        return data
+
+    def save_yaml(self, path: Path) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            yaml.safe_dump(self.to_yaml_dict(), sort_keys=False),
+            encoding="utf-8",
+        )
+
 
 @dataclass(frozen=True)
 class AllPatterns:
@@ -351,6 +392,9 @@ class AllPatterns:
 
     def __getitem__(self, name: str) -> PatternSettings:
         return self._patterns[name]
+
+    def __setitem__(self, name: str, settings: PatternSettings) -> None:
+        self._patterns[name] = settings
 
     def __contains__(self, name: object) -> bool:
         return name in self._patterns
