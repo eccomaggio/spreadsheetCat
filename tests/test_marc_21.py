@@ -43,7 +43,7 @@ def test_save_as_marc_files_artcats_creates_mrk_mrc_and_chu(tmp_path: Path) -> N
 
     assert mrk_path == tmp_path / "output" / "art_sample.mrk"
     assert mrc_path == tmp_path / "output" / "art_sample.mrc"
-    assert chu_path == tmp_path / "output" / "art_sample.CHU.xlsx"
+    assert chu_path == tmp_path / "output" / "holdings_change_art_sample.CHU.xlsx"
     assert mrk_path.is_file()
     assert mrc_path.is_file()
     assert chu_path.is_file()

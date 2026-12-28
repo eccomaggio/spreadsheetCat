@@ -1980,7 +1980,9 @@ def save_as_marc_files(
 
 
 def write_chu_file(marc_records: list[Record], file_name_with_path: Path) -> Path:
-    chu_path = file_name_with_path.with_name(f"{file_name_with_path.stem}.CHU.xlsx")
+    chu_path = file_name_with_path.with_name(
+        f"holdings_change_{file_name_with_path.stem}.CHU.xlsx"
+    )
     chu_path.parent.mkdir(parents=True, exist_ok=True)
     wb = openpyxl.Workbook()
     ws = wb.active

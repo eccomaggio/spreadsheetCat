@@ -279,14 +279,19 @@ def register_editor_page(
                 return draft_record
             return records[current_idx] if records else None
 
-        def _export_current_records() -> None:
-            # Temporary POC export: overwrite .csv and .xlsx in sibling ../output folder.
-            output_dir = Path(__file__).resolve().parents[3] / "output"
+        def get_output_target() -> tuple[Path, str]:
             base_name = (
                 session_config.source_filename
                 if session_config.source_filename
                 else session_config.pattern_name
             )
+            safe_stem = Path(base_name).stem or "records"
+            output_dir = Path(__file__).resolve().parents[3] / "output" / safe_stem
+            return output_dir, safe_stem
+
+        def _export_current_records() -> None:
+            # Temporary POC export: overwrite .csv and .xlsx in ../output/<base_name>/.
+            output_dir, safe_stem = get_output_target()
             headers = [col.title for col in columns]
             export_rows = [
                 {
@@ -295,7 +300,7 @@ def register_editor_page(
                 }
                 for r in records
             ]
-            save_records_csv_and_xlsx(output_dir, base_name, headers, export_rows)
+            save_records_csv_and_xlsx(output_dir, safe_stem, headers, export_rows)
 
         def save_current_record(*, notify: bool = False) -> bool:
             nonlocal draft_record, working_record, current_idx
@@ -418,14 +423,9 @@ def register_editor_page(
                         col.title: _get_record_value(rec, col.title, col.name, col.number)
                         for col in columns
                     }
-                    output_dir = Path(__file__).resolve().parents[3] / "output"
-                    base_name = (
-                        session_config.source_filename
-                        if session_config.source_filename
-                        else session_config.pattern_name
-                    )
+                    output_dir, safe_stem = get_output_target()
                     deleted_path = append_deleted_record_csv(
-                        output_dir, base_name, headers, deleted_row
+                        output_dir, safe_stem, headers, deleted_row
                     )
                     if draft_record is not None:
                         draft_record = None
@@ -807,12 +807,8 @@ def register_editor_page(
                     ui.notify("No records to export as MARC 21.", type="warning")
                     return
                 mapped_rows = [map_record_by_name(rec) for rec in records]
-                base_name = (
-                    Path(session_config.source_filename).stem
-                    if session_config.source_filename
-                    else session_config.pattern_name
-                )
-                output_base = Path("output") / base_name
+                output_dir, safe_stem = get_output_target()
+                output_base = output_dir / safe_stem
                 try:
                     mrk_path, mrc_path, chu_path = save_as_marc_files(
                         mapped_rows,
