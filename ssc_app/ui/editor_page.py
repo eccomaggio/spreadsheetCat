@@ -133,6 +133,8 @@ def register_editor_page(
         working_record: dict[str, str] | None = None
         is_loading = False
         widgets: dict[str, Any] = {}
+        cell_containers: dict[str, ui.element] = {}
+        is_compact = False
         field_errors: dict[str, str] = {}
         loaded_values: dict[str, str] = {}
         pending_validation_tasks: dict[str, asyncio.Task[None]] = {}
@@ -720,6 +722,50 @@ def register_editor_page(
             if help_drawer.value and last_focused_field is not None:
                 scroll_help_to_field(last_focused_field)
 
+        distinct_start_rows = sorted({col.start_row for col in columns})
+        compact_row_map = {row: idx for idx, row in enumerate(distinct_start_rows)}
+
+        def _cell_style(col: Any, compact: bool) -> str:
+            if compact:
+                start_row = compact_row_map[col.start_row] + 1
+                row_span = 1
+            else:
+                start_row = col.start_row + 1
+                row_span = col.row_span
+            return (
+                f"grid-row: {start_row} / span {row_span}; "
+                f"grid-column: {col.start_col + 1} / span {col.col_span}; "
+                "min-width: 0;"
+            )
+
+        def apply_display_mode() -> None:
+            for col in columns:
+                cell = cell_containers.get(col.name)
+                if cell is not None:
+                    cell.style(replace=_cell_style(col, is_compact))
+                if col.widget_type == "text":
+                    widget = widgets.get(col.name)
+                    if widget is not None:
+                        if is_compact:
+                            widget.props('rows="1" input-style="resize: none;"')
+                            widget.classes(remove="h-full")
+                        else:
+                            rows = max(2, col.row_span * 2)
+                            widget.props(f'rows="{rows}"')
+                            widget.props(remove="input-style")
+                            widget.classes(add="h-full")
+
+        def toggle_compact_mode() -> None:
+            nonlocal is_compact
+            is_compact = not is_compact
+            if is_compact:
+                compact_btn.props(remove="outline")
+                compact_btn.props("unelevated color=primary")
+            else:
+                compact_btn.props(remove="unelevated color")
+                compact_btn.props("outline")
+            apply_display_mode()
+
         with ui.column().classes("w-full gap-1 px-2 py-1"):
             with ui.row().classes("w-full items-center justify-between"):
                 ui.label(
@@ -727,6 +773,9 @@ def register_editor_page(
                 ).classes("text-subtitle1 text-weight-bold")
                 with ui.row().classes("items-center gap-2"):
                     pos_label = ui.label().classes("text-caption text-weight-medium")
+                    compact_btn = ui.button(
+                        "Compact", icon="view_agenda", on_click=toggle_compact_mode
+                    ).props("outline dense")
                     ui.button(
                         "Help", icon="help_outline", on_click=toggle_help_drawer
                     ).props("outline dense")
@@ -743,12 +792,8 @@ def register_editor_page(
             )
             with ui.element("div").style(grid_style):
                 for col in columns:
-                    cell_style = (
-                        f"grid-row: {col.start_row + 1} / span {col.row_span}; "
-                        f"grid-column: {col.start_col + 1} / span {col.col_span}; "
-                        "min-width: 0;"
-                    )
-                    with ui.element("div").style(cell_style):
+                    with ui.element("div").style(_cell_style(col, is_compact)) as cell:
+                        cell_containers[col.name] = cell
                         is_required = col.name in validation.required_fields
                         label = f"* {col.title} (required)" if is_required else col.title
                         required_props = (
