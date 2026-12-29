@@ -807,15 +807,17 @@ def register_editor_page(
             if is_table_view:
                 table_view_btn.props(remove="outline")
                 table_view_btn.props("unelevated color=primary")
+                main_column.style(replace="height: calc(100vh - 32px); overflow: hidden;")
                 table_container.visible = True
                 refresh_table_view()
             else:
                 table_view_btn.props(remove="unelevated color")
                 table_view_btn.props("outline")
+                main_column.style(replace="")
                 table_container.visible = False
 
-        with ui.column().classes("w-full gap-1 px-2 py-1"):
-            with ui.row().classes("w-full items-center justify-between"):
+        with ui.column().classes("w-full gap-1 px-2 py-1 no-wrap") as main_column:
+            with ui.row().classes("w-full items-center justify-between shrink-0"):
                 ui.label(
                     f"Pattern: {session_config.pattern_name} ({user.display_name})"
                 ).classes("text-subtitle1 text-weight-bold")
@@ -841,7 +843,7 @@ def register_editor_page(
                 "gap: 4px 6px; "
                 "width: 100%;"
             )
-            with ui.element("div").style(grid_style):
+            with ui.element("div").classes("shrink-0").style(grid_style):
                 for col in columns:
                     with ui.element("div").style(_cell_style(col, is_compact)) as cell:
                         cell_containers[col.name] = cell
@@ -1146,7 +1148,7 @@ def register_editor_page(
                 if isinstance(target_idx, int):
                     go_to(target_idx)
 
-            with ui.column().classes("w-full mt-1") as table_container:
+            with ui.column().classes("w-full mt-1 flex-1 min-h-0") as table_container:
                 records_table = (
                     ui.table(
                         columns=table_columns,
@@ -1155,8 +1157,8 @@ def register_editor_page(
                         pagination={"rowsPerPage": 0},
                     )
                     .props("dense flat bordered virtual-scroll hide-bottom")
-                    .classes("w-full cursor-pointer bg-grey-2")
-                    .style("max-height: 280px;")
+                    .classes("w-full h-full cursor-pointer bg-grey-2")
+                    .style("height: 100%;")
                 )
                 records_table.add_slot(
                     "body-cell",
@@ -1172,7 +1174,7 @@ def register_editor_page(
                 records_table.on("rowClick", on_table_row_click)
             table_container.visible = False
 
-            with ui.row().classes("items-center gap-1 mt-1"):
+            with ui.row().classes("items-center gap-1 mt-1 shrink-0"):
                 ui.button("First", on_click=lambda: go_to(0)).props("outline dense")
                 ui.button("Previous", on_click=lambda: go_to(current_idx - 1)).props(
                     "outline dense"
