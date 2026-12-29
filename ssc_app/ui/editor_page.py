@@ -67,6 +67,26 @@ def _get_record_value(
     return record[key] if key is not None else ""
 
 
+def _build_table_rows(
+    records: list[dict[str, str]],
+    columns: Any,
+    current_idx: int,
+    *,
+    is_draft: bool,
+) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for idx, rec in enumerate(records):
+        row: dict[str, Any] = {
+            "__idx": idx,
+            "__row_num": idx + 1,
+            "__is_current": (not is_draft and idx == current_idx),
+        }
+        for col in columns:
+            row[col.name] = _get_record_value(rec, col.title, col.name, col.number)
+        rows.append(row)
+    return rows
+
+
 def _set_widget_error(widget: Any, error_msg: str | None) -> None:
     if error_msg:
         safe_msg = error_msg.replace('"', "'")
@@ -135,12 +155,25 @@ def register_editor_page(
         widgets: dict[str, Any] = {}
         cell_containers: dict[str, ui.element] = {}
         is_compact = False
+        is_table_view = False
+        records_table: ui.table | None = None
         field_errors: dict[str, str] = {}
         loaded_values: dict[str, str] = {}
         pending_validation_tasks: dict[str, asyncio.Task[None]] = {}
         combos = settings.combos or {}
         columns = settings.gui.columns
         validation = settings.validation
+
+        def refresh_table_view() -> None:
+            if not is_table_view or records_table is None:
+                return
+            records_table.rows = _build_table_rows(
+                records,
+                columns,
+                current_idx,
+                is_draft=(draft_record is not None),
+            )
+            records_table.update()
 
         def is_current_record_new() -> bool:
             if draft_record is not None:
@@ -386,6 +419,7 @@ def register_editor_page(
                 update_field_bg(col.name, mapped_record[col.name])
 
             _export_current_records()
+            refresh_table_view()
 
             if notify:
                 ui.notify(f"Saved record {current_idx + 1} of {len(records)}.", type="positive")
@@ -512,6 +546,7 @@ def register_editor_page(
                         is_loading = False
                     clear_confirm_dialog.close()
                     mark_mrk_stale()
+                    refresh_table_view()
                     ui.notify("Cleared input fields.", type="info")
 
                 ui.button("Clear", on_click=confirm_clear_fields).props(
@@ -766,6 +801,19 @@ def register_editor_page(
                 compact_btn.props("outline")
             apply_display_mode()
 
+        def toggle_table_view() -> None:
+            nonlocal is_table_view
+            is_table_view = not is_table_view
+            if is_table_view:
+                table_view_btn.props(remove="outline")
+                table_view_btn.props("unelevated color=primary")
+                table_container.visible = True
+                refresh_table_view()
+            else:
+                table_view_btn.props(remove="unelevated color")
+                table_view_btn.props("outline")
+                table_container.visible = False
+
         with ui.column().classes("w-full gap-1 px-2 py-1"):
             with ui.row().classes("w-full items-center justify-between"):
                 ui.label(
@@ -775,6 +823,9 @@ def register_editor_page(
                     pos_label = ui.label().classes("text-caption text-weight-medium")
                     compact_btn = ui.button(
                         "Compact", icon="view_agenda", on_click=toggle_compact_mode
+                    ).props("outline dense")
+                    table_view_btn = ui.button(
+                        "Table View", icon="table_rows", on_click=toggle_table_view
                     ).props("outline dense")
                     ui.button(
                         "Help", icon="help_outline", on_click=toggle_help_drawer
@@ -894,6 +945,7 @@ def register_editor_page(
                         update_field_bg(col.name, val)
                 finally:
                     is_loading = False
+                    refresh_table_view()
                 if draft_record is None and records:
                     scroll_mrk_to_record(current_idx)
 
@@ -1057,6 +1109,68 @@ def register_editor_page(
                 ui.navigate.to(f"/editor/session/{session_id}/ui")
 
             view_marc_btn: ui.button | None = None
+
+            table_columns: list[dict[str, Any]] = [
+                {
+                    "name": "__row_num",
+                    "label": "#",
+                    "field": "__row_num",
+                    "align": "right",
+                    "headerStyle": "white-space: nowrap;",
+                    "style": "width: 48px; white-space: nowrap;",
+                }
+            ] + [
+                {
+                    "name": col.name,
+                    "label": col.title,
+                    "field": col.name,
+                    "align": "left",
+                    "headerStyle": "white-space: nowrap;",
+                    "style": (
+                        "max-width: 220px; overflow: hidden; "
+                        "text-overflow: ellipsis; white-space: nowrap;"
+                    ),
+                }
+                for col in columns
+            ]
+
+            def on_table_row_click(e: Any) -> None:
+                args = getattr(e, "args", None)
+                if (
+                    not isinstance(args, list)
+                    or len(args) < 2
+                    or not isinstance(args[1], dict)
+                ):
+                    return
+                target_idx = args[1].get("__idx")
+                if isinstance(target_idx, int):
+                    go_to(target_idx)
+
+            with ui.column().classes("w-full mt-1") as table_container:
+                records_table = (
+                    ui.table(
+                        columns=table_columns,
+                        rows=[],
+                        row_key="__idx",
+                        pagination={"rowsPerPage": 0},
+                    )
+                    .props("dense flat bordered virtual-scroll hide-bottom")
+                    .classes("w-full cursor-pointer bg-grey-2")
+                    .style("max-height: 280px;")
+                )
+                records_table.add_slot(
+                    "body-cell",
+                    r"""
+                    <q-td
+                        :props="props"
+                        :class="props.row.__is_current ? 'bg-blue-1 text-weight-medium' : ''"
+                    >
+                        {{ props.value }}
+                    </q-td>
+                    """,
+                )
+                records_table.on("rowClick", on_table_row_click)
+            table_container.visible = False
 
             with ui.row().classes("items-center gap-1 mt-1"):
                 ui.button("First", on_click=lambda: go_to(0)).props("outline dense")
