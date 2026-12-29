@@ -825,6 +825,13 @@ def register_editor_page(
                         "Table View", icon="table_rows", on_click=toggle_table_view
                     ).props("outline dense")
                     ui.button(
+                        "Batch edit",
+                        icon="edit_note",
+                        on_click=lambda: ui.navigate.to(
+                            f"/editor/session/{session_id}/batch"
+                        ),
+                    ).props("outline dense")
+                    ui.button(
                         "Help", icon="help_outline", on_click=toggle_help_drawer
                     ).props("outline dense")
 
@@ -1110,7 +1117,7 @@ def register_editor_page(
                     "label": "#",
                     "field": "__row_num",
                     "align": "right",
-                    "headerStyle": "white-space: nowrap;",
+                    "headerStyle": "position: relative; white-space: nowrap;",
                     "style": "width: 48px; white-space: nowrap;",
                 }
             ] + [
@@ -1119,9 +1126,9 @@ def register_editor_page(
                     "label": col.title,
                     "field": col.name,
                     "align": "left",
-                    "headerStyle": "white-space: nowrap;",
+                    "headerStyle": "position: relative; white-space: nowrap; width: 180px;",
                     "style": (
-                        "max-width: 220px; overflow: hidden; "
+                        "overflow: hidden; "
                         "text-overflow: ellipsis; white-space: nowrap;"
                     ),
                 }
@@ -1140,6 +1147,45 @@ def register_editor_page(
                 if isinstance(target_idx, int):
                     go_to(target_idx)
 
+            ui.add_head_html(
+                """
+                <script>
+                window.__sscStartColResize = function(ev) {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    const th = ev.target.closest('th');
+                    if (!th) return;
+                    const table = th.closest('table');
+                    const tr = th.parentElement;
+                    if (table && tr && table.style.tableLayout !== 'fixed') {
+                        Array.from(tr.children).forEach((cell) => {
+                            const cw = Math.round(cell.getBoundingClientRect().width);
+                            cell.style.width = cw + 'px';
+                            cell.style.minWidth = cw + 'px';
+                            cell.style.maxWidth = cw + 'px';
+                        });
+                        table.style.tableLayout = 'fixed';
+                        table.style.width = 'max-content';
+                    }
+                    const startX = ev.clientX;
+                    const startW = th.getBoundingClientRect().width;
+                    const onMove = (e) => {
+                        const w = Math.max(50, Math.round(startW + (e.clientX - startX)));
+                        th.style.width = w + 'px';
+                        th.style.minWidth = w + 'px';
+                        th.style.maxWidth = w + 'px';
+                    };
+                    const onUp = () => {
+                        document.removeEventListener('mousemove', onMove);
+                        document.removeEventListener('mouseup', onUp);
+                    };
+                    document.addEventListener('mousemove', onMove);
+                    document.addEventListener('mouseup', onUp);
+                };
+                </script>
+                """
+            )
+
             with ui.column().classes("w-full mt-1 flex-1 min-h-0") as table_container:
                 records_table = (
                     ui.table(
@@ -1151,6 +1197,19 @@ def register_editor_page(
                     .props("dense flat bordered virtual-scroll hide-bottom")
                     .classes("w-full h-full cursor-pointer bg-grey-2")
                     .style("height: 100%;")
+                )
+                records_table.add_slot(
+                    "header-cell",
+                    r"""
+                    <q-th :props="props">
+                        {{ props.col.label }}
+                        <div
+                            style="position: absolute; top: 0; right: 0; width: 6px; height: 100%; cursor: col-resize; user-select: none;"
+                            onmousedown="window.__sscStartColResize && window.__sscStartColResize(event)"
+                            @click.stop
+                        ></div>
+                    </q-th>
+                    """,
                 )
                 records_table.add_slot(
                     "body-cell",

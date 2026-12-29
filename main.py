@@ -4,6 +4,7 @@ from nicegui import app, ui
 
 from ssc_app.adapters.local import LocalFileStorage, LocalUserProvider
 from ssc_app.domain.models import AllPatterns, SessionConfig, UserContext
+from ssc_app.ui.batch_edit_page import register_batch_edit_page
 from ssc_app.ui.editor_page import register_editor_page
 from ssc_app.ui.home_page import register_home_page
 from ssc_app.ui.ui_editor_page import register_ui_editor_page
@@ -33,6 +34,12 @@ async def bootstrap() -> None:
         active_sessions=active_sessions,
     )
     register_editor_page(
+        user_provider=user_provider,
+        storage=storage,
+        all_patterns=all_patterns,
+        active_sessions=active_sessions,
+    )
+    register_batch_edit_page(
         user_provider=user_provider,
         storage=storage,
         all_patterns=all_patterns,
