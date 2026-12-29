@@ -425,11 +425,6 @@ def register_editor_page(
                 ui.notify(f"Saved record {current_idx + 1} of {len(records)}.", type="positive")
             return True
 
-        def handle_back_to_home() -> None:
-            if not save_current_record(notify=False):
-                return
-            ui.navigate.to("/")
-
         with ui.dialog() as close_invalid_new_dialog, ui.card():
             ui.label("Invalid New Record").classes("text-h6")
             ui.label(
@@ -832,9 +827,6 @@ def register_editor_page(
                     ui.button(
                         "Help", icon="help_outline", on_click=toggle_help_drawer
                     ).props("outline dense")
-                    ui.button("Back to Home", on_click=handle_back_to_home).props(
-                        "flat dense"
-                    )
 
             grid_style = (
                 "display: grid; "
@@ -1174,18 +1166,18 @@ def register_editor_page(
                 records_table.on("rowClick", on_table_row_click)
             table_container.visible = False
 
-            with ui.row().classes("items-center gap-1 mt-1 shrink-0"):
+            with ui.row().classes("w-full items-center gap-1 mt-1 shrink-0"):
                 ui.button("First", on_click=lambda: go_to(0)).props("outline dense")
-                ui.button("Previous", on_click=lambda: go_to(current_idx - 1)).props(
-                    "outline dense"
-                )
+                ui.button(
+                    icon="arrow_back", on_click=lambda: go_to(current_idx - 1)
+                ).props("outline dense").tooltip("Previous")
                 ui.button("New", on_click=on_new_record).props("color=primary dense")
-                ui.button("Next", on_click=lambda: go_to(current_idx + 1)).props(
-                    "outline dense"
-                )
+                ui.button(
+                    icon="arrow_forward", on_click=lambda: go_to(current_idx + 1)
+                ).props("outline dense").tooltip("Next")
                 ui.button("Last", on_click=lambda: go_to(len(records) - 1)).props(
                     "outline dense"
-                )
+                ).classes("mr-3")
                 ui.button(
                     "Save", on_click=lambda: save_current_record(notify=True)
                 ).props("color=positive dense")
@@ -1204,9 +1196,10 @@ def register_editor_page(
                     "color=negative outline dense"
                 )
                 ui.button("Edit UI", on_click=on_edit_ui).props("outline dense")
-                ui.button("Close", on_click=on_close_click).props("outline dense")
                 skip_preexisting_checkbox = ui.checkbox(
                     "Skip checks for pre-existing records", value=False
                 ).classes("ml-2")
+                ui.space()
+                ui.button("Close", on_click=on_close_click).props("outline dense")
 
             load_record()
