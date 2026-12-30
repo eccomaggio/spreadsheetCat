@@ -15,7 +15,11 @@ from ssc_app.application.batch_edit import (
     validate_batch_records,
 )
 from ssc_app.domain.models import AllPatterns, PatternSettings, SessionConfig
-from ssc_app.io.spreadsheet_loader import save_records_csv_and_xlsx
+from ssc_app.io.spreadsheet_loader import (
+    save_records_csv_and_xlsx,
+    serialize_records_csv_bytes,
+    serialize_records_xlsx_bytes,
+)
 from ssc_app.ports.auth import UserProvider
 from ssc_app.ports.storage import StorageBackend
 
@@ -574,13 +578,24 @@ def register_batch_edit_page(
             refresh_table()
             ui.notify("Undid last batch edit.", type="info")
 
-        def on_overwrite_save() -> None:
+        async def on_overwrite_save() -> None:
             output_dir, safe_stem = get_output_target()
             csv_path, xlsx_path = save_records_csv_and_xlsx(
                 output_dir, safe_stem, headers, working_rows
             )
+            source_name = Path(session_config.source_filename or f"{safe_stem}.csv").name
+            ext = Path(source_name).suffix.lower()
+            if ext in {".xlsx", ".xlsm"}:
+                workspace_name = f"{safe_stem}.xlsx"
+                payload = serialize_records_xlsx_bytes(headers, working_rows)
+            else:
+                workspace_name = (
+                    source_name if ext in {".csv", ".tsv", ".txt"} else f"{safe_stem}.csv"
+                )
+                payload = serialize_records_csv_bytes(headers, working_rows)
+            await storage.write_bytes(user, workspace_name, payload)
             ui.notify(
-                f"Overwrote {csv_path.name} and {xlsx_path.name} in {output_dir}/.",
+                f"Overwrote {csv_path.name} and {xlsx_path.name} in {output_dir}/ (and updated workspace '{workspace_name}').",
                 type="positive",
             )
 
@@ -596,7 +611,7 @@ def register_batch_edit_page(
             with ui.row().classes("w-full justify-end gap-2 mt-2"):
                 ui.button("Cancel", on_click=copy_dialog.close).props("flat")
 
-                def confirm_save_copy() -> None:
+                async def confirm_save_copy() -> None:
                     raw_name = (copy_name_input.value or "").strip()
                     safe_name = Path(raw_name).stem
                     if not safe_name:
@@ -607,9 +622,17 @@ def register_batch_edit_page(
                     csv_path, xlsx_path = save_records_csv_and_xlsx(
                         copy_dir, safe_name, headers, working_rows
                     )
+                    ext = Path(session_config.source_filename or "").suffix.lower()
+                    if ext in {".xlsx", ".xlsm"}:
+                        workspace_name = f"{safe_name}.xlsx"
+                        payload = serialize_records_xlsx_bytes(headers, working_rows)
+                    else:
+                        workspace_name = f"{safe_name}.csv"
+                        payload = serialize_records_csv_bytes(headers, working_rows)
+                    await storage.write_bytes(user, workspace_name, payload)
                     copy_dialog.close()
                     ui.notify(
-                        f"Saved copy to {copy_dir}/ ({csv_path.name}, {xlsx_path.name}).",
+                        f"Saved copy to {copy_dir}/ ({csv_path.name}, {xlsx_path.name}) and workspace '{workspace_name}'.",
                         type="positive",
                     )
 

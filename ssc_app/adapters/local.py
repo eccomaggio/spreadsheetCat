@@ -74,16 +74,25 @@ class LocalFileStorage:
                 """,
                 (user.user_id,),
             ).fetchall()
-        return [
-            FileRecord(
-                file_id=r[0],
-                owner_id=r[1],
-                filename=r[2],
-                status=WorkflowStatus(r[3]),
-                updated_at=datetime.fromisoformat(r[4]),
+        records: list[FileRecord] = []
+        for r in rows:
+            fname = str(r[2])
+            try:
+                file_path = self._user_path(user, fname)
+                size_bytes = file_path.stat().st_size if file_path.exists() else 0
+            except ValueError:
+                size_bytes = 0
+            records.append(
+                FileRecord(
+                    file_id=r[0],
+                    owner_id=r[1],
+                    filename=fname,
+                    status=WorkflowStatus(r[3]),
+                    updated_at=datetime.fromisoformat(r[4]),
+                    size_bytes=size_bytes,
+                )
             )
-            for r in rows
-        ]
+        return records
 
     async def read_bytes(self, user: UserContext, filename: str) -> bytes:
         return self._user_path(user, filename).read_bytes()
@@ -118,6 +127,7 @@ class LocalFileStorage:
             filename=safe_name,
             status=status,
             updated_at=now,
+            size_bytes=len(data),
         )
 
     async def set_status(

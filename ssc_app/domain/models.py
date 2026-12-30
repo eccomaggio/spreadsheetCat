@@ -36,6 +36,7 @@ class FileRecord(BaseModel):
     filename: str
     status: WorkflowStatus = WorkflowStatus.DRAFT
     updated_at: datetime
+    size_bytes: int = 0
 
 MARC_INPUT_FIELDS: frozenset[str] = frozenset(
     {

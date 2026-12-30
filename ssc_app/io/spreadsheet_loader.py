@@ -85,6 +85,36 @@ def _load_xls_rows(data: bytes) -> list[list[str]]:
     ]
 
 
+def serialize_records_csv_bytes(
+    headers: Sequence[str],
+    records: Sequence[Mapping[str, str]],
+) -> bytes:
+    buf = StringIO(newline="")
+    writer = csv.writer(buf)
+    writer.writerow(headers)
+    for rec in records:
+        writer.writerow([rec.get(h, "") for h in headers])
+    return buf.getvalue().encode("utf-8")
+
+
+def serialize_records_xlsx_bytes(
+    headers: Sequence[str],
+    records: Sequence[Mapping[str, str]],
+) -> bytes:
+    buf = BytesIO()
+    workbook = openpyxl.Workbook()
+    try:
+        sheet = workbook.active
+        if sheet is not None:
+            sheet.append(list(headers))
+            for rec in records:
+                sheet.append([rec.get(h, "") for h in headers])
+        workbook.save(buf)
+    finally:
+        workbook.close()
+    return buf.getvalue()
+
+
 def save_records_csv_and_xlsx(
     output_dir: Path,
     base_name: str,
@@ -96,22 +126,8 @@ def save_records_csv_and_xlsx(
     csv_path = output_dir / f"{safe_stem}.csv"
     xlsx_path = output_dir / f"{safe_stem}.xlsx"
 
-    with csv_path.open("w", encoding="utf-8", newline="") as f:
-        writer = csv.writer(f)
-        writer.writerow(headers)
-        for rec in records:
-            writer.writerow([rec.get(h, "") for h in headers])
-
-    workbook = openpyxl.Workbook()
-    try:
-        sheet = workbook.active
-        if sheet is not None:
-            sheet.append(list(headers))
-            for rec in records:
-                sheet.append([rec.get(h, "") for h in headers])
-        workbook.save(xlsx_path)
-    finally:
-        workbook.close()
+    csv_path.write_bytes(serialize_records_csv_bytes(headers, records))
+    xlsx_path.write_bytes(serialize_records_xlsx_bytes(headers, records))
 
     return csv_path, xlsx_path
 

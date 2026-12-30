@@ -16,6 +16,8 @@ from ssc_app.domain.validation import (
 from ssc_app.io.spreadsheet_loader import (
     append_deleted_record_csv,
     save_records_csv_and_xlsx,
+    serialize_records_csv_bytes,
+    serialize_records_xlsx_bytes,
 )
 from ssc_app.ports.auth import UserProvider
 from ssc_app.ports.storage import StorageBackend
@@ -348,7 +350,6 @@ def register_editor_page(
             return output_dir, safe_stem
 
         def _export_current_records() -> None:
-            # Temporary POC export: overwrite .csv and .xlsx in ../output/<base_name>/.
             output_dir, safe_stem = get_output_target()
             headers = [col.title for col in columns]
             export_rows = [
@@ -359,6 +360,18 @@ def register_editor_page(
                 for r in records
             ]
             save_records_csv_and_xlsx(output_dir, safe_stem, headers, export_rows)
+
+            source_name = Path(session_config.source_filename or f"{safe_stem}.csv").name
+            ext = Path(source_name).suffix.lower()
+            if ext in {".xlsx", ".xlsm"}:
+                workspace_name = f"{safe_stem}.xlsx"
+                payload = serialize_records_xlsx_bytes(headers, export_rows)
+            else:
+                workspace_name = (
+                    source_name if ext in {".csv", ".tsv", ".txt"} else f"{safe_stem}.csv"
+                )
+                payload = serialize_records_csv_bytes(headers, export_rows)
+            asyncio.create_task(storage.write_bytes(user, workspace_name, payload))
 
         def save_current_record(*, notify: bool = False) -> bool:
             nonlocal draft_record, working_record, current_idx
@@ -483,6 +496,11 @@ def register_editor_page(
                     output_dir, safe_stem = get_output_target()
                     deleted_path = append_deleted_record_csv(
                         output_dir, safe_stem, headers, deleted_row
+                    )
+                    asyncio.create_task(
+                        storage.write_bytes(
+                            user, deleted_path.name, deleted_path.read_bytes()
+                        )
                     )
                     if draft_record is not None:
                         draft_record = None
@@ -1125,6 +1143,18 @@ def register_editor_page(
                 ]
                 if export_result.chu_path is not None:
                     created.insert(2, export_result.chu_path.name)
+
+                export_paths = [
+                    export_result.mrk_path,
+                    export_result.mrc_path,
+                    export_result.log_path,
+                ]
+                if export_result.chu_path is not None:
+                    export_paths.append(export_result.chu_path)
+                for p in export_paths:
+                    asyncio.create_task(
+                        storage.write_bytes(user, p.name, p.read_bytes())
+                    )
 
                 mrk_text = export_result.mrk_path.read_text(encoding="utf-8")
                 has_exported_marc = True
