@@ -9,6 +9,8 @@ from nicegui import ui
 from nicegui.events import GenericEventArguments
 
 from ssc_app.domain.models import (
+    MARC_INPUT_FIELDS,
+    VALIDATION_KINDS,
     AllPatterns,
     Columns,
     GuiSettings,
@@ -16,6 +18,7 @@ from ssc_app.domain.models import (
     SessionConfig,
     ValidationSettings,
 )
+from ssc_app.domain.validation import SPECIAL_FIELD_FUNCTIONS
 from ssc_app.ports.auth import UserProvider
 
 MIN_GRID_COLUMNS = 1
@@ -36,6 +39,9 @@ class EditableColumn:
     row_span: int
     col_span: int
     in_holding: bool = False
+    in_delete: bool = False
+    traits: tuple[str, ...] = ()
+    marc_field: str = ""
 
 
 def validate_new_pattern_name(
@@ -95,7 +101,7 @@ def resolve_grid_resize_overlaps(
     moved_to_holding: list[str] = []
 
     for item in items:
-        if item.in_holding:
+        if item.in_holding or item.in_delete:
             continue
         item.col_span = max(1, min(cols, item.col_span))
         item.row_span = max(1, item.row_span)
@@ -125,6 +131,8 @@ def pack_columns_into_grid(items: list[EditableColumn], column_count: int) -> No
     col = 0
 
     for item in items:
+        if item.in_delete:
+            continue
         item.in_holding = False
         item.col_span = max(1, min(cols, item.col_span))
         item.row_span = max(1, item.row_span)
@@ -163,15 +171,20 @@ def build_pattern_settings_from_drafts(
     nav_position: Literal["top", "bottom", "left", "right"] = "bottom",
     help_position: Literal["left", "right", "bottom"] = "right",
     show_table_view: bool = False,
+    enable_marc: bool = False,
+    mandatory_marc_fields: dict[str, bool] | None = None,
 ) -> PatternSettings:
     if not (MIN_GRID_COLUMNS <= column_count <= MAX_GRID_COLUMNS):
         raise ValueError(
             f"column_count must be between {MIN_GRID_COLUMNS} and {MAX_GRID_COLUMNS}."
         )
-    if not items:
+    active_items = [item for item in items if not item.in_delete]
+    if not active_items:
         raise ValueError("At least one column is required.")
 
-    holding_items = [item.title or item.name for item in items if item.in_holding]
+    holding_items = [
+        item.title or item.name for item in active_items if item.in_holding
+    ]
     if holding_items:
         raise ValueError(
             "Return all fields from the holding area to the grid before saving: "
@@ -180,7 +193,7 @@ def build_pattern_settings_from_drafts(
 
     seen_names: set[str] = set()
     raw_rows: list[list[object]] = []
-    for idx, item in enumerate(items):
+    for idx, item in enumerate(active_items):
         clean_name = item.name.strip()
         clean_title = item.title.strip() or clean_name
         if not clean_name:
@@ -197,21 +210,31 @@ def build_pattern_settings_from_drafts(
         start_row = max(0, item.start_row)
         row_span = max(1, item.row_span)
 
-        if has_grid_overlap(items, idx, start_row, start_col, row_span, col_span):
+        if has_grid_overlap(active_items, idx, start_row, start_col, row_span, col_span):
             raise ValueError(f"Column {clean_name!r} overlaps another field.")
 
-        raw_rows.append(
-            [
-                row_span,
-                col_span,
-                start_row,
-                start_col,
-                widget_type,
-                clean_name,
-                clean_title,
-                [],
-            ]
-        )
+        clean_marc = item.marc_field.strip()
+        if enable_marc and clean_marc != "ignore":
+            target_marc = clean_marc or clean_name
+            if target_marc not in MARC_INPUT_FIELDS:
+                raise ValueError(
+                    f"Column {clean_name!r} maps to unknown MARC field {target_marc!r}. "
+                    "Set a valid MARC mapping or 'ignore'."
+                )
+
+        row_entry: list[object] = [
+            row_span,
+            col_span,
+            start_row,
+            start_col,
+            widget_type,
+            clean_name,
+            clean_title,
+            list(item.traits),
+        ]
+        if clean_marc:
+            row_entry.append(clean_marc)
+        raw_rows.append(row_entry)
 
     columns = Columns(raw_rows)
     gui = GuiSettings(
@@ -219,14 +242,15 @@ def build_pattern_settings_from_drafts(
         nav_position=nav_position,
         help_position=help_position,
         show_table_view=show_table_view,
-        enable_marc=False,
+        enable_marc=enable_marc,
         columns=columns,
     )
     validation = ValidationSettings.from_columns(columns)
     return PatternSettings(
-        name=pattern_name.strip(),
+        name=pattern_name,
         gui=gui,
         validation=validation,
+        mandatory_marc_fields=dict(mandatory_marc_fields or {}),
     )
 
 
@@ -407,10 +431,16 @@ _UI_EDITOR_HEAD_HTML = """
     background: rgba(220, 38, 38, 0.14);
     border: 2px dashed #dc2626;
   }
-  .ssc-holding-zone {
+  .ssc-side-stack {
     width: 280px;
     flex: 0 0 280px;
-    min-height: 440px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .ssc-holding-zone {
+    width: 100%;
+    min-height: 260px;
     border: 2px dashed #cbd5e1;
     border-radius: 8px;
     background: #f1f5f9;
@@ -422,6 +452,21 @@ _UI_EDITOR_HEAD_HTML = """
   .ssc-holding-zone.ssc-holding-over {
     border-color: #2563eb;
     background: #eff6ff;
+  }
+  .ssc-delete-zone {
+    width: 100%;
+    min-height: 160px;
+    border: 2px dashed #fca5a5;
+    border-radius: 8px;
+    background: #fef2f2;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .ssc-delete-zone.ssc-delete-over {
+    border-color: #dc2626;
+    background: #fee2e2;
   }
   .ssc-holding-title {
     font-size: 13px;
@@ -458,6 +503,17 @@ _UI_EDITOR_HEAD_HTML = """
   .ssc-del-btn:hover {
     background: #fef2f2;
     border-color: #dc2626;
+  }
+  .ssc-card-meta {
+    font-size: 10px;
+    color: #475569;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ssc-card-meta-warn {
+    color: #b45309;
+    font-weight: 600;
   }
   .ssc-holding-stub {
     padding: 6px 8px;
@@ -514,7 +570,7 @@ _UI_EDITOR_HEAD_HTML = """
   function visibleRowCount() {
     let maxRow = 5;
     for (const it of state.items) {
-      if (!it.in_holding) {
+      if (!it.in_holding && !it.in_delete) {
         maxRow = Math.max(maxRow, it.start_row + it.row_span + 2);
       }
     }
@@ -527,7 +583,7 @@ _UI_EDITOR_HEAD_HTML = """
     for (let i = 0; i < state.items.length; i++) {
       if (i === idx) continue;
       const o = state.items[i];
-      if (o.in_holding) continue;
+      if (o.in_holding || o.in_delete) continue;
       if (sr < o.start_row + o.row_span && rEnd > o.start_row &&
           sc < o.start_col + o.col_span && cEnd > o.start_col) {
         return true;
@@ -589,35 +645,45 @@ _UI_EDITOR_HEAD_HTML = """
     gripActions.style.gap = "4px";
 
     if (!isHolding) {
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "ssc-hold-btn";
+      editBtn.textContent = "⚙";
+      editBtn.title = "Edit traits & MARC mapping";
+      editBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
+      editBtn.addEventListener("mousedown", (e) => e.stopPropagation());
+      editBtn.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof emitEvent === "function") {
+          emitEvent("ssc_edit_field", { index: idx, items: state.items });
+        } else {
+          const host = document.getElementById("ssc-ui-editor-host");
+          if (host) {
+            host.dispatchEvent(
+              new CustomEvent("editfield", {
+                detail: { index: idx, items: state.items },
+              })
+            );
+          }
+        }
+      });
+      gripActions.appendChild(editBtn);
+
       const holdBtn = document.createElement("button");
       holdBtn.type = "button";
       holdBtn.className = "ssc-hold-btn";
-      holdBtn.textContent = "Hold →";
+      holdBtn.title = "Move to holding area";
+      holdBtn.textContent = "→";
       holdBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
       holdBtn.addEventListener("click", (e) => {
         e.stopPropagation();
         item.in_holding = true;
+        item.in_delete = false;
         render();
         emitState();
       });
       gripActions.appendChild(holdBtn);
-    }
-
-    if (state.items.length > 1) {
-      const delBtn = document.createElement("button");
-      delBtn.type = "button";
-      delBtn.className = "ssc-del-btn";
-      delBtn.textContent = "×";
-      delBtn.title = "Delete field";
-      delBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
-      delBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        state.items.splice(idx, 1);
-        state.items.forEach((it, i) => { it.number = i; });
-        render();
-        emitState();
-      });
-      gripActions.appendChild(delBtn);
     }
 
     grip.appendChild(gripActions);
@@ -691,6 +757,30 @@ _UI_EDITOR_HEAD_HTML = """
     row2.appendChild(typeSelect);
     card.appendChild(row2);
 
+    const traits = Array.isArray(item.traits) ? item.traits : [];
+    const marcField = item.marc_field || "";
+    const parts = [];
+    if (traits.length) parts.push(traits.join(", "));
+    let marcInvalid = false;
+    if (state.enableMarc) {
+      const effectiveMarc = marcField || item.name || "";
+      if (effectiveMarc !== "ignore" && !(state.validMarcFields || []).includes(effectiveMarc)) {
+        marcInvalid = true;
+        parts.push(`MARC: ${effectiveMarc} (invalid)`);
+      } else {
+        parts.push(`MARC: ${effectiveMarc}`);
+      }
+    } else if (marcField) {
+      parts.push(`MARC: ${marcField}`);
+    }
+    if (parts.length) {
+      const meta = document.createElement("div");
+      meta.className = marcInvalid ? "ssc-card-meta ssc-card-meta-warn" : "ssc-card-meta";
+      meta.textContent = parts.join(" | ");
+      meta.title = parts.join(" | ");
+      card.appendChild(meta);
+    }
+
     if (!isHolding) {
       const handle = document.createElement("div");
       handle.className = "ssc-resize-handle";
@@ -725,6 +815,13 @@ _UI_EDITOR_HEAD_HTML = """
     const hold = document.getElementById("ssc-holding-zone");
     if (!hold) return false;
     const r = hold.getBoundingClientRect();
+    return clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom;
+  }
+
+  function isOverDelete(clientX, clientY) {
+    const del = document.getElementById("ssc-delete-zone");
+    if (!del) return false;
+    const r = del.getBoundingClientRect();
     return clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom;
   }
 
@@ -770,11 +867,13 @@ _UI_EDITOR_HEAD_HTML = """
       origRowSpan: item.row_span,
       origColSpan: item.col_span,
       origHolding: item.in_holding,
+      origDelete: item.in_delete,
       targetRow: item.start_row,
       targetCol: item.start_col,
       targetRowSpan: item.row_span,
       targetColSpan: item.col_span,
       targetHolding: item.in_holding,
+      targetDelete: item.in_delete,
       valid: true,
     };
     window.addEventListener("pointermove", onPointerMove);
@@ -785,6 +884,7 @@ _UI_EDITOR_HEAD_HTML = """
     if (!dragState) return;
     const item = state.items[dragState.idx];
     const holdEl = document.getElementById("ssc-holding-zone");
+    const delEl = document.getElementById("ssc-delete-zone");
 
     if (dragState.floatingEl) {
       dragState.floatingEl.style.left = `${e.clientX - dragState.offsetX}px`;
@@ -794,12 +894,24 @@ _UI_EDITOR_HEAD_HTML = """
     if (dragState.mode === "move") {
       if (isOverHolding(e.clientX, e.clientY)) {
         dragState.targetHolding = true;
+        dragState.targetDelete = false;
         dragState.valid = true;
         if (holdEl) holdEl.classList.add("ssc-holding-over");
+        if (delEl) delEl.classList.remove("ssc-delete-over");
+        updateGhost(null);
+        return;
+      }
+      if (isOverDelete(e.clientX, e.clientY)) {
+        dragState.targetHolding = false;
+        dragState.targetDelete = true;
+        dragState.valid = true;
+        if (holdEl) holdEl.classList.remove("ssc-holding-over");
+        if (delEl) delEl.classList.add("ssc-delete-over");
         updateGhost(null);
         return;
       }
       if (holdEl) holdEl.classList.remove("ssc-holding-over");
+      if (delEl) delEl.classList.remove("ssc-delete-over");
       const cell = cellFromPoint(e.clientX, e.clientY);
       if (!cell) {
         dragState.valid = false;
@@ -807,6 +919,7 @@ _UI_EDITOR_HEAD_HTML = """
         return;
       }
       dragState.targetHolding = false;
+      dragState.targetDelete = false;
       const cs = Math.min(item.col_span, state.cols);
       const sc = Math.max(0, Math.min(state.cols - cs, cell.col));
       const sr = cell.row;
@@ -835,7 +948,9 @@ _UI_EDITOR_HEAD_HTML = """
     window.removeEventListener("pointermove", onPointerMove);
     window.removeEventListener("pointerup", onPointerUp);
     const holdEl = document.getElementById("ssc-holding-zone");
+    const delEl = document.getElementById("ssc-delete-zone");
     if (holdEl) holdEl.classList.remove("ssc-holding-over");
+    if (delEl) delEl.classList.remove("ssc-delete-over");
     updateGhost(null);
 
     if (!dragState) return;
@@ -845,7 +960,8 @@ _UI_EDITOR_HEAD_HTML = """
     const item = state.items[dragState.idx];
     if (dragState.valid) {
       item.in_holding = dragState.targetHolding;
-      if (!item.in_holding) {
+      item.in_delete = dragState.targetDelete;
+      if (!item.in_holding && !item.in_delete) {
         item.start_row = dragState.targetRow;
         item.start_col = dragState.targetCol;
         item.row_span = dragState.targetRowSpan;
@@ -857,7 +973,7 @@ _UI_EDITOR_HEAD_HTML = """
           for (let i = 0; i < state.items.length; i++) {
             if (i === dragState.idx) continue;
             const other = state.items[i];
-            if (other.in_holding) continue;
+            if (other.in_holding || other.in_delete) continue;
             if (
               item.start_row < other.start_row + other.row_span &&
               rEnd > other.start_row &&
@@ -910,13 +1026,16 @@ _UI_EDITOR_HEAD_HTML = """
     canvas.appendChild(ghost);
 
     state.items.forEach((item, idx) => {
-      if (!item.in_holding) {
+      if (!item.in_holding && !item.in_delete) {
         canvas.appendChild(buildCard(item, idx, false));
       }
     });
 
     scroll.appendChild(canvas);
     workspace.appendChild(scroll);
+
+    const sideStack = document.createElement("div");
+    sideStack.className = "ssc-side-stack";
 
     const holding = document.createElement("div");
     holding.id = "ssc-holding-zone";
@@ -968,7 +1087,32 @@ _UI_EDITOR_HEAD_HTML = """
       }
     });
 
-    workspace.appendChild(holding);
+    sideStack.appendChild(holding);
+
+    const deleteZone = document.createElement("div");
+    deleteZone.id = "ssc-delete-zone";
+    deleteZone.className = "ssc-delete-zone";
+
+    const dTitle = document.createElement("div");
+    dTitle.className = "ssc-holding-title";
+    const deleteCount = state.items.filter((it) => it.in_delete).length;
+    dTitle.textContent = `To delete (${deleteCount})`;
+    dTitle.style.color = "#991b1b";
+    deleteZone.appendChild(dTitle);
+
+    const dSub = document.createElement("div");
+    dSub.className = "ssc-holding-sub";
+    dSub.textContent = "Drag fields here to delete on save.";
+    deleteZone.appendChild(dSub);
+
+    state.items.forEach((item, idx) => {
+      if (item.in_delete) {
+        deleteZone.appendChild(buildCard(item, idx, true));
+      }
+    });
+
+    sideStack.appendChild(deleteZone);
+    workspace.appendChild(sideStack);
     host.appendChild(workspace);
   }
 
@@ -1066,6 +1210,8 @@ def register_ui_editor_page(
                 row_span=col.row_span,
                 col_span=col.col_span,
                 in_holding=False,
+                traits=col.traits,
+                marc_field=col.marc_field,
             )
             for col in base_settings.gui.columns
         ]
@@ -1073,12 +1219,15 @@ def register_ui_editor_page(
             MIN_GRID_COLUMNS,
             min(MAX_GRID_COLUMNS, base_settings.gui.column_count),
         )
+        enable_marc = base_settings.gui.enable_marc
         resolve_grid_resize_overlaps(draft_cols, grid_cols)
 
         def _serialize_state() -> dict[str, Any]:
             return {
                 "cols": grid_cols,
                 "maxRows": MAX_GRID_ROWS,
+                "enableMarc": enable_marc,
+                "validMarcFields": sorted(MARC_INPUT_FIELDS),
                 "items": [
                     {
                         "number": c.number,
@@ -1090,6 +1239,9 @@ def register_ui_editor_page(
                         "row_span": c.row_span,
                         "col_span": c.col_span,
                         "in_holding": c.in_holding,
+                        "in_delete": c.in_delete,
+                        "traits": list(c.traits),
+                        "marc_field": c.marc_field,
                     }
                     for c in draft_cols
                 ],
@@ -1120,6 +1272,9 @@ def register_ui_editor_page(
                         row_span=max(1, int(raw.get("row_span", 1))),
                         col_span=max(1, int(raw.get("col_span", 1))),
                         in_holding=bool(raw.get("in_holding", False)),
+                        in_delete=bool(raw.get("in_delete", False)),
+                        traits=tuple(str(t) for t in raw.get("traits", ()) if str(t)),
+                        marc_field=str(raw.get("marc_field", "")),
                     )
                 )
             draft_cols[:] = updated
@@ -1182,6 +1337,17 @@ def register_ui_editor_page(
                         precision=0,
                         on_change=lambda e: on_grid_cols_change(e.value),
                     ).props("dense outlined").classes("w-36")
+
+                    def on_enable_marc_change(val: object) -> None:
+                        nonlocal enable_marc
+                        enable_marc = bool(val)
+                        sync_js_state()
+
+                    ui.switch(
+                        "Enable MARC",
+                        value=enable_marc,
+                        on_change=lambda e: on_enable_marc_change(e.value),
+                    ).props("dense")
                     ui.button("Auto-pack Grid", on_click=on_auto_pack).props(
                         "outline dense"
                     )
@@ -1212,6 +1378,8 @@ def register_ui_editor_page(
                                 nav_position=base_settings.gui.nav_position,
                                 help_position=base_settings.gui.help_position,
                                 show_table_view=base_settings.gui.show_table_view,
+                                enable_marc=enable_marc,
+                                mandatory_marc_fields=base_settings.mandatory_marc_fields,
                             )
                             yaml_path = pattern_data_dir / f"{name}_settings.yaml"
                             new_settings.save_yaml(yaml_path)
@@ -1333,11 +1501,246 @@ def register_ui_editor_page(
 
                 refresh_patterns_list()
 
+            inspector_idx: int | None = None
+            inspector_extra_traits: list[str] = []
+
+            with ui.dialog() as field_inspector_dialog, ui.card().classes("w-[520px] max-w-full"):
+                inspector_heading = ui.label("Field Settings").classes("text-h6")
+                with ui.column().classes("w-full gap-2"):
+                    ui.label("Traits").classes("text-subtitle2 text-weight-bold")
+                    with ui.row().classes("w-full gap-3 flex-wrap"):
+                        tr_req = ui.checkbox("Required (req)").props("dense")
+                        tr_unique = ui.checkbox("Unique").props("dense")
+                        tr_clear = ui.checkbox("Clear on new").props("dense")
+                        tr_submit = ui.checkbox("Submit on return").props("dense")
+                        tr_override = ui.checkbox("Override").props("dense")
+
+                    with ui.row().classes("w-full items-center gap-2"):
+                        val_options: dict[str, str] = {"": "None"}
+                        for k in sorted(VALIDATION_KINDS):
+                            val_options[k] = k
+                        tr_val_kind = ui.select(
+                            options=val_options,
+                            value="",
+                            label="Validation type",
+                        ).props("dense outlined options-dense").classes("w-44")
+                        tr_multi = ui.checkbox("Multi").props("dense")
+                        tr_unsure = ui.checkbox("Unsure (?)").props("dense")
+
+                    with ui.row().classes("w-full items-center gap-2"):
+                        tr_diag_mode = ui.select(
+                            options={
+                                "": "None",
+                                "exact": "Exact header (diagnostic)",
+                                "contains": "Contains text (diagnostic_...)",
+                            },
+                            value="",
+                            label="Diagnostic matching",
+                        ).props("dense outlined options-dense").classes("w-56")
+                        tr_diag_text = ui.input(
+                            label="Diagnostic text"
+                        ).props("dense outlined").classes("flex-1")
+
+                    with ui.row().classes("w-full items-center gap-2"):
+                        tr_fill = ui.input(
+                            label="Auto-fill on new (fill_...)"
+                        ).props("dense outlined").classes("flex-1")
+                        tr_parent = ui.select(
+                            options={"": "None"},
+                            value="",
+                            label="Parent combo (parent_...)",
+                        ).props("dense outlined options-dense").classes("w-52")
+
+                    tr_fns = ui.select(
+                        options=sorted(SPECIAL_FIELD_FUNCTIONS.keys()),
+                        multiple=True,
+                        label="Special functions (fn_...)",
+                    ).props("dense outlined use-chips options-dense").classes("w-full")
+
+                    ui.separator()
+                    ui.label("MARC Mapping (Optional)").classes(
+                        "text-subtitle2 text-weight-bold"
+                    )
+                    marc_options: dict[str, str] = {
+                        "": "(same as column name)",
+                        "ignore": "ignore (exclude from MARC)",
+                    }
+                    for mf in sorted(MARC_INPUT_FIELDS):
+                        marc_options[mf] = mf
+                    tr_marc_field = ui.select(
+                        options=marc_options,
+                        value="",
+                        label="MARC field",
+                    ).props("dense outlined options-dense").classes("w-full")
+
+                with ui.row().classes("w-full justify-end gap-2 mt-2"):
+                    ui.button("Cancel", on_click=field_inspector_dialog.close).props(
+                        "flat"
+                    )
+
+                    def apply_field_inspector() -> None:
+                        if inspector_idx is None or not (0 <= inspector_idx < len(draft_cols)):
+                            field_inspector_dialog.close()
+                            return
+                        col = draft_cols[inspector_idx]
+                        new_traits: list[str] = []
+                        if tr_req.value:
+                            new_traits.append("req")
+                        if tr_unique.value:
+                            new_traits.append("unique")
+                        if tr_clear.value:
+                            new_traits.append("clear")
+                        if tr_submit.value:
+                            new_traits.append("submit")
+                        if tr_override.value:
+                            new_traits.append("override")
+
+                        vkind = str(tr_val_kind.value or "")
+                        if vkind in VALIDATION_KINDS:
+                            new_traits.append(vkind)
+                            if tr_multi.value:
+                                new_traits.append("multi")
+                            if tr_unsure.value:
+                                new_traits.append("unsure")
+
+                        dmode = str(tr_diag_mode.value or "")
+                        if dmode == "exact":
+                            new_traits.append("diagnostic")
+                        elif dmode == "contains":
+                            dtext = str(tr_diag_text.value or "").strip().replace(" ", "_")
+                            if dtext:
+                                new_traits.append(f"diagnostic_{dtext}")
+
+                        ftext = str(tr_fill.value or "").strip().replace(" ", "_")
+                        if ftext:
+                            new_traits.append(f"fill_{ftext}")
+
+                        pcol = str(tr_parent.value or "").strip()
+                        if col.widget_type == "combo" and pcol:
+                            new_traits.append(f"parent_{pcol}")
+
+                        for fn_name in tr_fns.value or []:
+                            new_traits.append(f"fn_{fn_name}")
+
+                        new_traits.extend(inspector_extra_traits)
+                        col.traits = tuple(new_traits)
+                        col.marc_field = str(tr_marc_field.value or "")
+                        field_inspector_dialog.close()
+                        sync_js_state()
+
+                    ui.button("Apply", on_click=apply_field_inspector).props(
+                        "color=primary"
+                    )
+
+            def open_field_inspector(e: GenericEventArguments) -> None:
+                nonlocal inspector_idx, inspector_extra_traits
+                try:
+                    detail = e.args
+                    if isinstance(detail, list) and detail:
+                        detail = detail[0]
+                    if not isinstance(detail, dict):
+                        return
+                    if "items" in detail:
+                        _apply_incoming_items(detail.get("items"))
+                    idx = detail.get("index")
+                    if not isinstance(idx, int) or not (0 <= idx < len(draft_cols)):
+                        return
+                    inspector_idx = idx
+                    col = draft_cols[idx]
+                    inspector_heading.set_text(
+                        f"Field Settings — {col.title or col.name}"
+                    )
+
+                    traits = list(col.traits)
+                    tr_req.set_value("req" in traits)
+                    tr_unique.set_value("unique" in traits)
+                    tr_clear.set_value("clear" in traits)
+                    tr_submit.set_value("submit" in traits)
+                    tr_override.set_value("override" in traits)
+
+                    vkind = next((t for t in traits if t in VALIDATION_KINDS), "")
+                    tr_val_kind.set_value(vkind)
+                    tr_multi.set_value("multi" in traits)
+                    tr_unsure.set_value("unsure" in traits)
+
+                    diag_contains = next(
+                        (t for t in traits if t.startswith("diagnostic_")), None
+                    )
+                    if diag_contains is not None:
+                        tr_diag_mode.set_value("contains")
+                        tr_diag_text.set_value(
+                            diag_contains.removeprefix("diagnostic_").replace("_", " ")
+                        )
+                    elif "diagnostic" in traits:
+                        tr_diag_mode.set_value("exact")
+                        tr_diag_text.set_value("")
+                    else:
+                        tr_diag_mode.set_value("")
+                        tr_diag_text.set_value("")
+
+                    fill_trait = next((t for t in traits if t.startswith("fill_")), None)
+                    tr_fill.set_value(
+                        fill_trait.removeprefix("fill_").replace("_", " ")
+                        if fill_trait
+                        else ""
+                    )
+
+                    combo_parents: dict[str, str] = {"": "None"}
+                    for other in draft_cols:
+                        if other.name != col.name and other.widget_type == "combo":
+                            combo_parents[other.name] = f"{other.title} ({other.name})"
+                    tr_parent.set_options(combo_parents)
+                    parent_trait = next(
+                        (t for t in traits if t.startswith("parent_")), None
+                    )
+                    parent_val = (
+                        parent_trait.removeprefix("parent_") if parent_trait else ""
+                    )
+                    tr_parent.set_value(
+                        parent_val if parent_val in combo_parents else ""
+                    )
+                    tr_parent.visible = col.widget_type == "combo"
+
+                    fn_vals = [
+                        t.removeprefix("fn_")
+                        for t in traits
+                        if t.startswith("fn_")
+                        and t.removeprefix("fn_") in SPECIAL_FIELD_FUNCTIONS
+                    ]
+                    tr_fns.set_value(fn_vals)
+
+                    known_flags = {
+                        "req",
+                        "unique",
+                        "clear",
+                        "submit",
+                        "override",
+                        "multi",
+                        "unsure",
+                        "diagnostic",
+                    }
+                    inspector_extra_traits = [
+                        t
+                        for t in traits
+                        if t not in known_flags
+                        and t not in VALIDATION_KINDS
+                        and not t.startswith(("diagnostic_", "fill_", "parent_", "fn_"))
+                    ]
+
+                    tr_marc_field.set_value(
+                        col.marc_field if col.marc_field in marc_options else ""
+                    )
+                    field_inspector_dialog.open()
+                except Exception as exc:
+                    ui.notify(f"Could not open field settings: {exc}", type="negative")
+
             grid_host = (
                 ui.element("div")
                 .props('id="ssc-ui-editor-host"')
                 .classes("w-full")
             )
             grid_host.on("gridchange", on_grid_change, args=["detail"])
+            grid_host.on("editfield", open_field_inspector, args=["detail"])
+            ui.on("ssc_edit_field", open_field_inspector)
 
         ui.timer(0.05, sync_js_state, once=True)

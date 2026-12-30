@@ -136,3 +136,74 @@ pattern:
     assert "custom_pat" not in patterns
     assert locked_path.exists()
     assert not editable_path.exists()
+
+
+def test_build_pattern_settings_preserves_traits_and_marc_mapping(
+    tmp_path: Path,
+) -> None:
+    items = [
+        EditableColumn(
+            0,
+            "book_title",
+            "Book Title",
+            "text",
+            0,
+            0,
+            1,
+            2,
+            traits=("req", "diagnostic"),
+            marc_field="title",
+        ),
+        EditableColumn(
+            1,
+            "internal_notes",
+            "Internal Notes",
+            "line",
+            1,
+            0,
+            1,
+            2,
+            traits=("clear",),
+            marc_field="ignore",
+        ),
+    ]
+    built = build_pattern_settings_from_drafts(
+        "marc_custom", 2, items, enable_marc=True
+    )
+    assert built.gui.enable_marc is True
+    assert built.gui.columns["book_title"].traits == ("req", "diagnostic")
+    assert built.gui.columns["book_title"].marc_field == "title"
+    assert built.gui.columns["internal_notes"].marc_field == "ignore"
+    assert "book_title" in built.validation.required_fields
+    assert "book_title" in built.validation.diagnostic_columns
+
+    out_path = tmp_path / "marc_custom_settings.yaml"
+    built.save_yaml(out_path)
+    reloaded = PatternSettings.from_yaml(out_path)
+    assert reloaded.gui.enable_marc is True
+    assert reloaded.gui.columns["book_title"].traits == ("req", "diagnostic")
+    assert reloaded.gui.columns["book_title"].marc_field == "title"
+
+    bad_items = [
+        EditableColumn(0, "unknown_col", "Unknown Col", "line", 0, 0, 1, 1)
+    ]
+    with pytest.raises(ValueError, match="unknown MARC field"):
+        build_pattern_settings_from_drafts(
+            "bad_marc_custom", 1, bad_items, enable_marc=True
+        )
+
+
+def test_build_pattern_settings_excludes_in_delete_fields() -> None:
+    items = [
+        EditableColumn(0, "keep_col", "Keep", "line", 0, 0, 1, 1),
+        EditableColumn(1, "drop_col", "Drop", "line", 0, 1, 1, 1, in_delete=True),
+    ]
+    built = build_pattern_settings_from_drafts("filtered_pat", 2, items)
+    assert [col.name for col in built.gui.columns] == ["keep_col"]
+
+    with pytest.raises(ValueError, match="At least one column"):
+        build_pattern_settings_from_drafts(
+            "empty_pat",
+            2,
+            [EditableColumn(0, "drop_col", "Drop", "line", 0, 0, 1, 1, in_delete=True)],
+        )
