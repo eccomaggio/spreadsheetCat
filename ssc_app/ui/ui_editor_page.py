@@ -244,6 +244,37 @@ def _suggest_pattern_name(
     return candidate
 
 
+def delete_editable_patterns(
+    names: Iterable[str],
+    all_patterns: AllPatterns,
+    pattern_data_dir: Path,
+) -> list[str]:
+    deleted: list[str] = []
+    for name in names:
+        if name not in all_patterns:
+            continue
+        if not all_patterns[name].editable:
+            continue
+        for filename in (
+            f"{name}_settings.yaml",
+            f"{name}_combo.yaml",
+            f"{name}_help.html",
+        ):
+            path = pattern_data_dir / filename
+            if path.exists():
+                path.unlink()
+        for candidate in pattern_data_dir.glob("*_settings.yaml"):
+            try:
+                loaded = PatternSettings.from_yaml(candidate)
+            except Exception:
+                continue
+            if loaded.name == name and candidate.exists():
+                candidate.unlink()
+        del all_patterns[name]
+        deleted.append(name)
+    return deleted
+
+
 _UI_EDITOR_HEAD_HTML = """
 <style>
   .ssc-ui-workspace {
@@ -1192,6 +1223,94 @@ def register_ui_editor_page(
                 "Drag fields by their header to move, drag the bottom-right corner to resize, "
                 "or edit titles/names directly inside each card."
             ).classes("text-caption text-grey-7")
+
+            selected_for_delete: set[str] = set()
+
+            with ui.dialog() as delete_patterns_dialog, ui.card().classes("w-96"):
+                ui.label("Delete Patterns").classes("text-h6")
+                delete_confirm_label = ui.label("").classes("text-body2")
+                with ui.row().classes("w-full justify-end gap-2 mt-2"):
+                    ui.button("Cancel", on_click=delete_patterns_dialog.close).props(
+                        "flat"
+                    )
+
+                    def confirm_delete_patterns() -> None:
+                        targets = sorted(selected_for_delete)
+                        try:
+                            deleted = delete_editable_patterns(
+                                targets, all_patterns, pattern_data_dir
+                            )
+                        except OSError as exc:
+                            ui.notify(f"Could not delete pattern(s): {exc}", type="negative")
+                            return
+                        if session_config.pattern_name in deleted:
+                            headers = [col.title for col in base_settings.gui.columns]
+                            session_config.pattern_name = "unknown"
+                            session_config.settings = PatternSettings.for_unknown_columns(
+                                headers
+                            )
+                        selected_for_delete.clear()
+                        delete_patterns_dialog.close()
+                        refresh_patterns_list()
+                        if deleted:
+                            ui.notify(
+                                f"Deleted pattern(s): {', '.join(deleted)}.",
+                                type="positive",
+                            )
+
+                    ui.button("Delete", on_click=confirm_delete_patterns).props(
+                        "color=negative"
+                    )
+
+            with (
+                ui.expansion("Manage Patterns", value=False)
+                .classes("w-full border rounded bg-grey-1")
+                .props("dense")
+            ):
+                patterns_list_col = ui.column().classes("w-full gap-1 p-2")
+
+                def refresh_patterns_list() -> None:
+                    patterns_list_col.clear()
+                    with patterns_list_col:
+                        for pname in sorted(all_patterns):
+                            psettings = all_patterns[pname]
+                            with ui.row().classes("items-center gap-2"):
+                                if psettings.editable:
+                                    ui.checkbox(
+                                        pname,
+                                        value=pname in selected_for_delete,
+                                        on_change=lambda e, n=pname: (
+                                            selected_for_delete.add(n)
+                                            if e.value
+                                            else selected_for_delete.discard(n)
+                                        ),
+                                    ).props("dense")
+                                else:
+                                    ui.label(f"{pname} (locked)").classes(
+                                        "text-body2 text-grey-7 pl-7"
+                                    )
+
+                def on_delete_patterns_click() -> None:
+                    if not selected_for_delete:
+                        ui.notify(
+                            "Select at least one editable pattern to delete.",
+                            type="warning",
+                        )
+                        return
+                    names_str = ", ".join(sorted(selected_for_delete))
+                    delete_confirm_label.set_text(
+                        f"Are you sure you want to permanently delete: {names_str}?"
+                    )
+                    delete_patterns_dialog.open()
+
+                with ui.row().classes("w-full justify-end px-2 pb-2"):
+                    ui.button(
+                        "Delete",
+                        icon="delete",
+                        on_click=on_delete_patterns_click,
+                    ).props("color=negative outline dense")
+
+                refresh_patterns_list()
 
             grid_host = (
                 ui.element("div")

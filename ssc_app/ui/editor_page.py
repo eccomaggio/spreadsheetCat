@@ -837,6 +837,11 @@ def register_editor_page(
                         ),
                     ).props("outline dense")
                     ui.button(
+                        "Edit UI",
+                        icon="dashboard_customize",
+                        on_click=lambda: on_edit_ui(),
+                    ).props("outline dense")
+                    ui.button(
                         "Help", icon="help_outline", on_click=toggle_help_drawer
                     ).props("outline dense")
 
@@ -1305,7 +1310,6 @@ def register_editor_page(
                 ui.button("Delete", on_click=on_delete_click).props(
                     "color=negative outline dense"
                 )
-                ui.button("Edit UI", on_click=on_edit_ui).props("outline dense")
                 skip_preexisting_checkbox = ui.checkbox(
                     "Skip checks for pre-existing records", value=False
                 ).classes("ml-2")

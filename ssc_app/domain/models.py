@@ -264,6 +264,7 @@ class PatternSettings:
     mandatory_marc_fields: dict[str, bool] = field(default_factory=dict)
     help_file: Path | None = None
     combos: dict[str, tuple[str, ...]] | None = None
+    editable: bool = True
 
     @classmethod
     def from_yaml(
@@ -319,6 +320,7 @@ class PatternSettings:
             mandatory_marc_fields=mandatory_marc,
             help_file=help_file,
             combos=combos,
+            editable=bool(pattern.get("editable", True)),
         )
 
     @classmethod
@@ -374,6 +376,7 @@ class PatternSettings:
         data: dict[str, Any] = {
             "pattern": {
                 "name": self.name,
+                "editable": self.editable,
                 "gui": {
                     "column_count": self.gui.column_count,
                     "nav_position": self.gui.nav_position,
@@ -405,6 +408,9 @@ class AllPatterns:
 
     def __setitem__(self, name: str, settings: PatternSettings) -> None:
         self._patterns[name] = settings
+
+    def __delitem__(self, name: str) -> None:
+        del self._patterns[name]
 
     def __contains__(self, name: object) -> bool:
         return name in self._patterns

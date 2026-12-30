@@ -6,6 +6,7 @@ from ssc_app.domain.models import AllPatterns, PatternSettings
 from ssc_app.ui.ui_editor_page import (
     EditableColumn,
     build_pattern_settings_from_drafts,
+    delete_editable_patterns,
     has_grid_overlap,
     pack_columns_into_grid,
     resolve_grid_resize_overlaps,
@@ -85,3 +86,47 @@ def test_holding_area_and_overlap_prevention() -> None:
     assert items[1].in_holding is False
     built = build_pattern_settings_from_drafts("after_pack", 2, items)
     assert len(built.gui.columns) == 2
+
+
+def test_delete_editable_patterns_respects_editable_flag(tmp_path: Path) -> None:
+    locked_yaml = """\
+pattern:
+  name: locked_pat
+  editable: false
+  gui:
+    column_count: 2
+    nav_position: bottom
+    help_position: right
+    show_table_view: false
+    enable_marc: false
+    column_info:
+      - [1, 1, 0, 0, line, title, Title, []]
+"""
+    editable_yaml = """\
+pattern:
+  name: custom_pat
+  editable: true
+  gui:
+    column_count: 2
+    nav_position: bottom
+    help_position: right
+    show_table_view: false
+    enable_marc: false
+    column_info:
+      - [1, 1, 0, 0, line, title, Title, []]
+"""
+    locked_path = tmp_path / "locked_pat_settings.yaml"
+    editable_path = tmp_path / "custom_pat_settings.yaml"
+    locked_path.write_text(locked_yaml, encoding="utf-8")
+    editable_path.write_text(editable_yaml, encoding="utf-8")
+
+    patterns = AllPatterns.from_directory(tmp_path)
+    assert patterns["locked_pat"].editable is False
+    assert patterns["custom_pat"].editable is True
+
+    deleted = delete_editable_patterns(["locked_pat", "custom_pat"], patterns, tmp_path)
+    assert deleted == ["custom_pat"]
+    assert "locked_pat" in patterns
+    assert "custom_pat" not in patterns
+    assert locked_path.exists()
+    assert not editable_path.exists()
