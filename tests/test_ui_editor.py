@@ -21,6 +21,12 @@ def test_validate_new_pattern_name_prevents_overwrites(tmp_path: Path) -> None:
     assert validate_new_pattern_name("unknown", ["artcats"], tmp_path) is not None
     assert validate_new_pattern_name("Bad-Name", ["artcats"], tmp_path) is not None
     assert validate_new_pattern_name("artcats", ["artcats"], tmp_path) is not None
+    assert (
+        validate_new_pattern_name(
+            "artcats", ["artcats"], tmp_path, allow_overwrite_name="artcats"
+        )
+        is None
+    )
     assert validate_new_pattern_name("existing_file", ["artcats"], tmp_path) is not None
     assert validate_new_pattern_name("my_new_pattern", ["artcats"], tmp_path) is None
 

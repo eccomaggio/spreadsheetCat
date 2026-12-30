@@ -156,9 +156,12 @@ def load_spreadsheet_rows(
     return _rows_to_headers_and_records(rows)
 
 
-def detect_pattern_name(headers: Sequence[str], all_patterns: AllPatterns) -> str:
-    """Match file headers against loaded patterns by column count and diagnostic columns."""
+def detect_matching_pattern_names(
+    headers: Sequence[str], all_patterns: AllPatterns
+) -> list[str]:
+    """Return all pattern names whose column count and diagnostic columns match headers."""
     normalized_headers = [_normalize_header(h) for h in headers]
+    matches: list[str] = []
 
     for pattern_name, settings in all_patterns.items():
         columns = settings.gui.columns
@@ -170,6 +173,7 @@ def detect_pattern_name(headers: Sequence[str], all_patterns: AllPatterns) -> st
             for col in columns
             if col.name in settings.validation.diagnostic_columns
         ]
+
         def _matches_diagnostic(
             col: ColumnInfo, diagnostic_patterns: dict[str, str]
         ) -> bool:
@@ -185,6 +189,12 @@ def detect_pattern_name(headers: Sequence[str], all_patterns: AllPatterns) -> st
             _matches_diagnostic(col, settings.validation.diagnostic_patterns)
             for col in diagnostic_cols
         ):
-            return pattern_name
+            matches.append(pattern_name)
 
-    return "unknown"
+    return matches
+
+
+def detect_pattern_name(headers: Sequence[str], all_patterns: AllPatterns) -> str:
+    """Match file headers against loaded patterns by column count and diagnostic columns."""
+    matches = detect_matching_pattern_names(headers, all_patterns)
+    return matches[0] if matches else "unknown"

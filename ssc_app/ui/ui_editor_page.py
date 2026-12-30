@@ -42,6 +42,8 @@ def validate_new_pattern_name(
     raw_name: str,
     existing_names: Iterable[str],
     pattern_data_dir: Path,
+    *,
+    allow_overwrite_name: str | None = None,
 ) -> str | None:
     name = raw_name.strip()
     if not name:
@@ -50,6 +52,8 @@ def validate_new_pattern_name(
         return "'unknown' is reserved and cannot be used."
     if not _PATTERN_NAME_RE.fullmatch(name):
         return "Use lowercase letters, numbers, and underscores only (start with a letter)."
+    if allow_overwrite_name is not None and name == allow_overwrite_name:
+        return None
     if name in set(existing_names):
         return f"Pattern '{name}' already exists; choose a different name."
     if (pattern_data_dir / f"{name}_settings.yaml").exists():
@@ -1143,18 +1147,32 @@ def register_ui_editor_page(
             pack_columns_into_grid(draft_cols, grid_cols)
             sync_js_state()
 
+        can_edit_in_place = base_settings.editable and base_settings.name != "unknown"
+        initial_pattern_name = (
+            base_settings.name
+            if can_edit_in_place
+            else _suggest_pattern_name(
+                base_settings.name, all_patterns, pattern_data_dir
+            )
+        )
+        allow_overwrite = base_settings.name if can_edit_in_place else None
+
         with ui.column().classes("w-full max-w-7xl mx-auto gap-3 px-3 py-2"):
             with ui.row().classes("w-full items-center justify-between flex-wrap gap-2"):
-                ui.label(
-                    f"Edit UI Layout — {session_config.pattern_name} ({user.display_name})"
-                ).classes("text-h6")
+                with ui.row().classes("items-center gap-2"):
+                    ui.label(
+                        f"Edit UI Layout — {session_config.pattern_name} ({user.display_name})"
+                    ).classes("text-h6")
+                    if not base_settings.editable:
+                        ui.badge(
+                            f"Locked pattern — saving as editable copy '{initial_pattern_name}'",
+                            color="info",
+                        ).props("outline")
                 with ui.row().classes("items-center gap-2"):
                     pattern_name_input = ui.input(
-                        label="New Pattern Name",
-                        value=_suggest_pattern_name(
-                            base_settings.name, all_patterns, pattern_data_dir
-                        ),
-                    ).props("dense outlined")
+                        label="Pattern Name" if can_edit_in_place else "New Pattern Name",
+                        value=initial_pattern_name,
+                    ).props("dense outlined").classes("w-48")
                     ui.number(
                         label="Grid Columns (1–12)",
                         value=grid_cols,
@@ -1177,7 +1195,10 @@ def register_ui_editor_page(
 
                         name = str(pattern_name_input.value or "").strip()
                         name_err = validate_new_pattern_name(
-                            name, all_patterns, pattern_data_dir
+                            name,
+                            all_patterns,
+                            pattern_data_dir,
+                            allow_overwrite_name=allow_overwrite,
                         )
                         if name_err is not None:
                             ui.notify(name_err, type="warning")

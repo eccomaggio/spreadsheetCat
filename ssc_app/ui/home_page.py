@@ -5,7 +5,10 @@ from nicegui import app, ui
 from nicegui.events import UploadEventArguments
 
 from ssc_app.domain.models import AllPatterns, PatternSettings, SessionConfig, UserContext
-from ssc_app.io.spreadsheet_loader import detect_pattern_name, load_spreadsheet_rows
+from ssc_app.io.spreadsheet_loader import (
+    detect_matching_pattern_names,
+    load_spreadsheet_rows,
+)
 from ssc_app.ports.auth import UserProvider
 from ssc_app.ports.storage import StorageBackend
 
@@ -22,8 +25,53 @@ def register_home_page(
         pattern_names = list(all_patterns.keys())
         session_config = SessionConfig()
 
-        async def handle_file_upload(event: UploadEventArguments) -> None:
+        def _open_editor_with_settings(
+            settings: PatternSettings,
+            records: list[dict[str, str]],
+            source_filename: str,
+        ) -> None:
             nonlocal session_config
+            session_config = SessionConfig.from_settings(
+                settings,
+                records=records,
+                source_filename=source_filename,
+            )
+            session_id = uuid4().hex
+            active_sessions[session_id] = session_config
+            ui.navigate.to(f"/editor/session/{session_id}")
+
+        pending_upload: tuple[list[dict[str, str]], str] | None = None
+
+        with ui.dialog() as choose_pattern_dialog, ui.card().classes("w-96"):
+            ui.label("Multiple Matching Patterns").classes("text-h6")
+            choose_pattern_label = ui.label("").classes("text-body2")
+            choose_pattern_radio = ui.radio(options=[]).classes("w-full")
+            with ui.row().classes("w-full justify-end gap-2 mt-2"):
+                ui.button("Cancel", on_click=choose_pattern_dialog.close).props("flat")
+
+                def confirm_choose_pattern() -> None:
+                    nonlocal pending_upload
+                    selected_name = choose_pattern_radio.value
+                    if (
+                        pending_upload is None
+                        or not selected_name
+                        or selected_name not in all_patterns
+                    ):
+                        choose_pattern_dialog.close()
+                        return
+                    records, filename = pending_upload
+                    pending_upload = None
+                    choose_pattern_dialog.close()
+                    _open_editor_with_settings(
+                        all_patterns[selected_name], records, filename
+                    )
+
+                ui.button("Open", on_click=confirm_choose_pattern).props(
+                    "color=primary"
+                )
+
+        async def handle_file_upload(event: UploadEventArguments) -> None:
+            nonlocal pending_upload
             try:
                 data = await event.file.read()
                 headers, records = load_spreadsheet_rows(event.file.name, data)
@@ -31,20 +79,26 @@ def register_home_page(
                 ui.notify(f"Could not read file: {exc}", type="negative")
                 return
 
-            pattern_name = detect_pattern_name(headers, all_patterns)
-            if pattern_name != "unknown":
-                settings = all_patterns[pattern_name]
+            matches = detect_matching_pattern_names(headers, all_patterns)
+            if len(matches) == 1:
+                _open_editor_with_settings(
+                    all_patterns[matches[0]], records, event.file.name
+                )
+            elif len(matches) > 1:
+                pending_upload = (records, event.file.name)
+                choose_pattern_label.set_text(
+                    f"'{event.file.name}' matches multiple patterns. "
+                    "Which pattern would you like to open it with?"
+                )
+                choose_pattern_radio.set_options(matches)
+                choose_pattern_radio.set_value(matches[0])
+                choose_pattern_dialog.open()
             else:
-                settings = PatternSettings.for_unknown_columns(headers)
-
-            session_config = SessionConfig.from_settings(
-                settings,
-                records=records,
-                source_filename=event.file.name,
-            )
-            session_id = uuid4().hex
-            active_sessions[session_id] = session_config
-            ui.navigate.to(f"/editor/session/{session_id}")
+                _open_editor_with_settings(
+                    PatternSettings.for_unknown_columns(headers),
+                    records,
+                    event.file.name,
+                )
 
         main_container = ui.column().classes("w-full max-w-2xl mx-auto gap-4 mt-6")
         with main_container:

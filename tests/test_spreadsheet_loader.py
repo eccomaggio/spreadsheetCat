@@ -7,6 +7,7 @@ import pytest
 from ssc_app.domain.models import AllPatterns, SessionConfig
 from ssc_app.io.spreadsheet_loader import (
     append_deleted_record_csv,
+    detect_matching_pattern_names,
     detect_pattern_name,
     load_spreadsheet_rows,
     save_records_csv_and_xlsx,
@@ -155,3 +156,26 @@ def test_save_records_csv_and_xlsx_overwrites(tmp_path: Path) -> None:
         headers,
         updated_rows,
     )
+
+
+def test_detect_matching_pattern_names_returns_all_matches(tmp_path: Path) -> None:
+    pat_a = """\
+pattern:
+  name: pat_a
+  gui:
+    column_count: 2
+    nav_position: bottom
+    help_position: right
+    show_table_view: false
+    enable_marc: false
+    column_info:
+      - [1, 1, 0, 0, line, title, Title, [diagnostic]]
+      - [1, 1, 0, 1, line, year, Year, []]
+"""
+    pat_b = pat_a.replace("name: pat_a", "name: pat_b")
+    (tmp_path / "pat_a_settings.yaml").write_text(pat_a, encoding="utf-8")
+    (tmp_path / "pat_b_settings.yaml").write_text(pat_b, encoding="utf-8")
+
+    patterns = AllPatterns.from_directory(tmp_path)
+    matches = detect_matching_pattern_names(["Title", "Year"], patterns)
+    assert sorted(matches) == ["pat_a", "pat_b"]
