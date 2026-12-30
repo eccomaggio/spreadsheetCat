@@ -7,6 +7,7 @@ from ssc_app.domain.models import (
     FieldValidationRule,
     PatternSettings,
     SessionConfig,
+    load_user_patterns,
 )
 
 PATTERN_DATA_DIR = Path(__file__).resolve().parent.parent / "ssc_app" / "pattern_data"
@@ -173,6 +174,53 @@ def test_parent_combo_traits_are_parsed() -> None:
     assert orders.validation.parent_combos["location"] == "library"
     assert orders.combos is not None
     assert "BODBL_Bodleian_Library" in orders.combos
+
+
+def test_load_user_patterns_merges_per_user_patterns_and_session_owner(
+    tmp_path: Path,
+) -> None:
+    base_dir = tmp_path / "base"
+    user_dir = tmp_path / "users" / "cat_01"
+    base_dir.mkdir(parents=True)
+    user_dir.mkdir(parents=True)
+
+    base_yaml = """\
+pattern:
+  name: shared_pat
+  editable: false
+  gui:
+    column_count: 1
+    nav_position: bottom
+    help_position: right
+    show_table_view: false
+    enable_marc: false
+    column_info:
+      - [1, 1, 0, 0, line, title, Title, [diagnostic]]
+"""
+    user_yaml = """\
+pattern:
+  name: my_custom
+  editable: true
+  gui:
+    column_count: 1
+    nav_position: bottom
+    help_position: right
+    show_table_view: false
+    enable_marc: false
+    column_info:
+      - [1, 1, 0, 0, line, title, Title, [diagnostic]]
+"""
+    (base_dir / "shared_pat_settings.yaml").write_text(base_yaml, encoding="utf-8")
+    (user_dir / "my_custom_settings.yaml").write_text(user_yaml, encoding="utf-8")
+
+    base_patterns = AllPatterns.from_directory(base_dir)
+    merged = load_user_patterns(base_patterns, user_dir)
+    assert "shared_pat" in merged
+    assert "my_custom" in merged
+    assert "my_custom" not in base_patterns
+
+    cfg = SessionConfig.from_settings(merged["my_custom"], owner_id="cat_01")
+    assert cfg.owner_id == "cat_01"
 
 
 def test_for_unknown_columns_computes_grid_layout() -> None:

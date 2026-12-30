@@ -1,11 +1,17 @@
 import asyncio
 from pathlib import Path
+import tempfile
 from typing import Any, Literal
 
 from nicegui import ui
 
 from ssc_app.application.marc_21 import format_mrk_as_html, save_as_marc_files
-from ssc_app.domain.models import AllPatterns, PatternSettings, SessionConfig
+from ssc_app.domain.models import (
+    AllPatterns,
+    PatternSettings,
+    SessionConfig,
+    load_user_patterns,
+)
 from ssc_app.domain.validation import (
     apply_special_functions,
     format_field_hint,
@@ -15,7 +21,6 @@ from ssc_app.domain.validation import (
 )
 from ssc_app.io.spreadsheet_loader import (
     append_deleted_record_csv,
-    save_records_csv_and_xlsx,
     serialize_records_csv_bytes,
     serialize_records_xlsx_bytes,
 )
@@ -117,6 +122,7 @@ def register_editor_page(
     storage: StorageBackend,
     all_patterns: AllPatterns | None = None,
     active_sessions: dict[str, SessionConfig] | None = None,
+    user_patterns_root: Path | None = None,
 ) -> None:
     sessions = active_sessions if active_sessions is not None else {}
 
@@ -124,7 +130,9 @@ def register_editor_page(
     async def pattern_editor_page(session_id: str) -> None:
         user = await user_provider.get_current_user()
         session_config = sessions.get(session_id)
-        if session_config is None:
+        if session_config is None or (
+            session_config.owner_id and session_config.owner_id != user.user_id
+        ):
             with ui.column().classes("w-full max-w-2xl mx-auto mt-12 items-center gap-3"):
                 ui.label("Session not found.").classes("text-h6")
                 ui.button("Back to Home", on_click=lambda: ui.navigate.to("/")).props(
@@ -132,10 +140,15 @@ def register_editor_page(
                 )
             return
 
+        effective_patterns = (
+            load_user_patterns(all_patterns, user_patterns_root / user.user_id)
+            if all_patterns is not None and user_patterns_root is not None
+            else all_patterns
+        )
         settings = session_config.settings
-        if settings is None and all_patterns is not None:
-            if session_config.pattern_name in all_patterns:
-                settings = all_patterns[session_config.pattern_name]
+        if settings is None and effective_patterns is not None:
+            if session_config.pattern_name in effective_patterns:
+                settings = effective_patterns[session_config.pattern_name]
 
         if settings is None:
             with ui.column().classes("w-full max-w-2xl mx-auto mt-12 items-center gap-3"):
@@ -339,18 +352,16 @@ def register_editor_page(
                 return draft_record
             return records[current_idx] if records else None
 
-        def get_output_target() -> tuple[Path, str]:
+        def get_workspace_stem() -> str:
             base_name = (
                 session_config.source_filename
                 if session_config.source_filename
                 else session_config.pattern_name
             )
-            safe_stem = Path(base_name).stem or "records"
-            output_dir = Path(__file__).resolve().parents[3] / "output" / safe_stem
-            return output_dir, safe_stem
+            return Path(base_name).stem or "records"
 
         def _export_current_records() -> None:
-            output_dir, safe_stem = get_output_target()
+            safe_stem = get_workspace_stem()
             headers = [col.title for col in columns]
             export_rows = [
                 {
@@ -359,7 +370,6 @@ def register_editor_page(
                 }
                 for r in records
             ]
-            save_records_csv_and_xlsx(output_dir, safe_stem, headers, export_rows)
 
             source_name = Path(session_config.source_filename or f"{safe_stem}.csv").name
             ext = Path(source_name).suffix.lower()
@@ -481,7 +491,7 @@ def register_editor_page(
             with ui.row().classes("w-full justify-end gap-2 mt-2"):
                 ui.button("Cancel", on_click=delete_confirm_dialog.close).props("flat")
 
-                def confirm_delete_record() -> None:
+                async def confirm_delete_record() -> None:
                     nonlocal draft_record, working_record, current_idx
                     rec = active_record()
                     if rec is None:
@@ -493,15 +503,24 @@ def register_editor_page(
                         col.title: _get_record_value(rec, col.title, col.name, col.number)
                         for col in columns
                     }
-                    output_dir, safe_stem = get_output_target()
-                    deleted_path = append_deleted_record_csv(
-                        output_dir, safe_stem, headers, deleted_row
-                    )
-                    asyncio.create_task(
-                        storage.write_bytes(
+                    safe_stem = get_workspace_stem()
+                    deleted_filename = f"{safe_stem}_deleted.csv"
+                    try:
+                        existing_deleted = await storage.read_bytes(
+                            user, deleted_filename
+                        )
+                    except Exception:
+                        existing_deleted = b""
+                    with tempfile.TemporaryDirectory() as tmpdir:
+                        tmp_dir = Path(tmpdir)
+                        if existing_deleted:
+                            (tmp_dir / deleted_filename).write_bytes(existing_deleted)
+                        deleted_path = append_deleted_record_csv(
+                            tmp_dir, safe_stem, headers, deleted_row
+                        )
+                        await storage.write_bytes(
                             user, deleted_path.name, deleted_path.read_bytes()
                         )
-                    )
                     if draft_record is not None:
                         draft_record = None
                     elif records:
@@ -515,7 +534,7 @@ def register_editor_page(
                     mark_mrk_stale()
                     load_record()
                     ui.notify(
-                        f"Deleted record and appended to {deleted_path.name}.",
+                        f"Deleted record and appended to {deleted_filename}.",
                         type="positive",
                     )
 
@@ -1115,7 +1134,7 @@ def register_editor_page(
                 draft_record = new_rec
                 load_record()
 
-            def on_save_as_marc21() -> None:
+            async def on_save_as_marc21() -> None:
                 nonlocal has_exported_marc
                 if not save_current_record(notify=False):
                     return
@@ -1123,43 +1142,44 @@ def register_editor_page(
                     ui.notify("No records to export as MARC 21.", type="warning")
                     return
                 mapped_rows = [map_record_by_name(rec) for rec in records]
-                output_dir, safe_stem = get_output_target()
-                output_base = output_dir / safe_stem
-                try:
-                    export_result = save_as_marc_files(
-                        mapped_rows,
-                        output_base,
-                        settings,
-                        create_chu_file=True,
-                        user=user,
-                    )
-                except Exception as exc:
-                    ui.notify(f"Failed to save MARC 21 files: {exc}", type="negative")
-                    return
-                created = [
-                    export_result.mrk_path.name,
-                    export_result.mrc_path.name,
-                    export_result.log_path.name,
-                ]
-                if export_result.chu_path is not None:
-                    created.insert(2, export_result.chu_path.name)
+                safe_stem = get_workspace_stem()
+                with tempfile.TemporaryDirectory() as tmpdir:
+                    output_base = Path(tmpdir) / safe_stem
+                    try:
+                        export_result = save_as_marc_files(
+                            mapped_rows,
+                            output_base,
+                            settings,
+                            create_chu_file=True,
+                            user=user,
+                        )
+                    except Exception as exc:
+                        ui.notify(f"Failed to save MARC 21 files: {exc}", type="negative")
+                        return
+                    created = [
+                        export_result.mrk_path.name,
+                        export_result.mrc_path.name,
+                        export_result.log_path.name,
+                    ]
+                    if export_result.chu_path is not None:
+                        created.insert(2, export_result.chu_path.name)
 
-                export_paths = [
-                    export_result.mrk_path,
-                    export_result.mrc_path,
-                    export_result.log_path,
-                ]
-                if export_result.chu_path is not None:
-                    export_paths.append(export_result.chu_path)
-                for p in export_paths:
-                    asyncio.create_task(
-                        storage.write_bytes(user, p.name, p.read_bytes())
-                    )
+                    export_paths = [
+                        export_result.mrk_path,
+                        export_result.mrc_path,
+                        export_result.log_path,
+                    ]
+                    if export_result.chu_path is not None:
+                        export_paths.append(export_result.chu_path)
+                    for p in export_paths:
+                        await storage.write_bytes(user, p.name, p.read_bytes())
 
-                mrk_text = export_result.mrk_path.read_text(encoding="utf-8")
+                    mrk_text = export_result.mrk_path.read_text(encoding="utf-8")
+                    mrk_filename = export_result.mrk_path.name
+
                 has_exported_marc = True
                 mrk_stale_badge.visible = False
-                mrk_filename_label.set_text(export_result.mrk_path.name)
+                mrk_filename_label.set_text(mrk_filename)
                 mrk_raw_label.set_text(mrk_text)
                 mrk_pretty_frame._props["srcdoc"] = format_mrk_as_html(mrk_text)
                 mrk_pretty_frame.update()
@@ -1168,7 +1188,7 @@ def register_editor_page(
 
                 if export_result.warnings:
                     marc_report_summary.set_text(
-                        f"Saved {', '.join(created)} to {output_base.parent}/ "
+                        f"Saved {', '.join(created)} to workspace "
                         f"with {len(export_result.warnings)} warning(s):"
                     )
                     marc_report_list.clear()
@@ -1181,7 +1201,7 @@ def register_editor_page(
                     help_drawer.show()
                     scroll_mrk_to_record(current_idx)
                     ui.notify(
-                        f"Saved {', '.join(created)} to {output_base.parent}/ (no warnings).",
+                        f"Saved {', '.join(created)} to workspace (no warnings).",
                         type="positive",
                     )
 

@@ -23,6 +23,7 @@ async def bootstrap() -> None:
     user_provider = LocalUserProvider(user=user)
     storage = LocalFileStorage(root_dir=data_root / "files", db_path=db_path)
     pattern_data_dir = Path(__file__).resolve().parent / "ssc_app" / "pattern_data"
+    user_patterns_root = data_root / "patterns"
     all_patterns = AllPatterns.from_directory(pattern_data_dir)
     active_sessions: dict[str, SessionConfig] = {}
     app.add_static_files("/_ssc_help", str(Path(__file__).resolve().parent / "ssc_app" / "ui"))
@@ -32,24 +33,28 @@ async def bootstrap() -> None:
         storage=storage,
         all_patterns=all_patterns,
         active_sessions=active_sessions,
+        user_patterns_root=user_patterns_root,
     )
     register_editor_page(
         user_provider=user_provider,
         storage=storage,
         all_patterns=all_patterns,
         active_sessions=active_sessions,
+        user_patterns_root=user_patterns_root,
     )
     register_batch_edit_page(
         user_provider=user_provider,
         storage=storage,
         all_patterns=all_patterns,
         active_sessions=active_sessions,
+        user_patterns_root=user_patterns_root,
     )
     register_ui_editor_page(
         user_provider=user_provider,
         all_patterns=all_patterns,
         active_sessions=active_sessions,
         pattern_data_dir=pattern_data_dir,
+        user_patterns_root=user_patterns_root,
     )
 
 

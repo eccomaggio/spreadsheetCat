@@ -463,6 +463,18 @@ class AllPatterns:
         return cls(_patterns=patterns)
 
 
+def load_user_patterns(
+    base_patterns: AllPatterns,
+    user_patterns_dir: Path | None,
+) -> AllPatterns:
+    merged: dict[str, PatternSettings] = dict(base_patterns.items())
+    if user_patterns_dir is not None and user_patterns_dir.exists():
+        user_patterns = AllPatterns.from_directory(user_patterns_dir)
+        for name, settings in user_patterns.items():
+            merged[name] = settings
+    return AllPatterns(_patterns=merged)
+
+
 @dataclass
 class SessionConfig:
     pattern_name: str = "unknown"
@@ -471,6 +483,7 @@ class SessionConfig:
     help_position: Literal["left", "right", "bottom"] = "right"
     records: list[dict[str, str]] = field(default_factory=list)
     source_filename: str | None = None
+    owner_id: str = ""
 
     @classmethod
     def from_settings(
@@ -478,6 +491,7 @@ class SessionConfig:
         settings: PatternSettings,
         records: list[dict[str, str]] | None = None,
         source_filename: str | None = None,
+        owner_id: str = "",
     ) -> Self:
         return cls(
             pattern_name=settings.name,
@@ -486,4 +500,5 @@ class SessionConfig:
             help_position=settings.gui.help_position,
             records=list(records) if records is not None else [],
             source_filename=source_filename,
+            owner_id=owner_id,
         )

@@ -14,9 +14,13 @@ from ssc_app.application.batch_edit import (
     detect_matching_pattern,
     validate_batch_records,
 )
-from ssc_app.domain.models import AllPatterns, PatternSettings, SessionConfig
+from ssc_app.domain.models import (
+    AllPatterns,
+    PatternSettings,
+    SessionConfig,
+    load_user_patterns,
+)
 from ssc_app.io.spreadsheet_loader import (
-    save_records_csv_and_xlsx,
     serialize_records_csv_bytes,
     serialize_records_xlsx_bytes,
 )
@@ -64,18 +68,27 @@ def register_batch_edit_page(
     storage: StorageBackend,
     all_patterns: AllPatterns,
     active_sessions: dict[str, SessionConfig],
+    user_patterns_root: Path | None = None,
 ) -> None:
     @ui.page("/editor/session/{session_id}/batch")
     async def batch_edit_page(session_id: str) -> None:
         user = await user_provider.get_current_user()
         session_config = active_sessions.get(session_id)
-        if session_config is None:
+        if session_config is None or (
+            session_config.owner_id and session_config.owner_id != user.user_id
+        ):
             with ui.column().classes("w-full max-w-2xl mx-auto mt-12 items-center gap-3"):
                 ui.label("Session not found.").classes("text-h6")
                 ui.button("Back to Home", on_click=lambda: ui.navigate.to("/")).props(
                     "color=primary"
                 )
             return
+
+        effective_patterns = (
+            load_user_patterns(all_patterns, user_patterns_root / user.user_id)
+            if user_patterns_root is not None
+            else all_patterns
+        )
 
         original_records = [dict(r) for r in session_config.records]
         original_pattern_name = session_config.pattern_name
@@ -95,15 +108,9 @@ def register_batch_edit_page(
         drag_source_palette_key: str | None = None
         drag_source_pipeline_idx: int | None = None
 
-        def get_output_target() -> tuple[Path, str]:
+        def get_workspace_stem() -> str:
             source = session_config.source_filename or "records"
-            safe_stem = Path(source).stem or "records"
-            base_dir = getattr(storage, "root_dir", None)
-            if isinstance(base_dir, Path):
-                output_dir = base_dir / user.user_id / safe_stem
-            else:
-                output_dir = Path("./.local_data/files") / user.user_id / safe_stem
-            return output_dir, safe_stem
+            return Path(source).stem or "records"
 
         def build_table_columns() -> list[dict[str, Any]]:
             cols: list[dict[str, Any]] = [
@@ -151,7 +158,7 @@ def register_batch_edit_page(
 
         def refresh_pattern_status() -> None:
             nonlocal matched_pattern
-            matched_pattern = detect_matching_pattern(headers, all_patterns)
+            matched_pattern = detect_matching_pattern(headers, effective_patterns)
             if matched_pattern is not None:
                 pname, _ = matched_pattern
                 pattern_badge.set_text(f"Matches pattern: {pname}")
@@ -579,10 +586,7 @@ def register_batch_edit_page(
             ui.notify("Undid last batch edit.", type="info")
 
         async def on_overwrite_save() -> None:
-            output_dir, safe_stem = get_output_target()
-            csv_path, xlsx_path = save_records_csv_and_xlsx(
-                output_dir, safe_stem, headers, working_rows
-            )
+            safe_stem = get_workspace_stem()
             source_name = Path(session_config.source_filename or f"{safe_stem}.csv").name
             ext = Path(source_name).suffix.lower()
             if ext in {".xlsx", ".xlsm"}:
@@ -595,18 +599,18 @@ def register_batch_edit_page(
                 payload = serialize_records_csv_bytes(headers, working_rows)
             await storage.write_bytes(user, workspace_name, payload)
             ui.notify(
-                f"Overwrote {csv_path.name} and {xlsx_path.name} in {output_dir}/ (and updated workspace '{workspace_name}').",
+                f"Overwrote '{workspace_name}' in workspace.",
                 type="positive",
             )
 
         with ui.dialog() as copy_dialog, ui.card().classes("w-96"):
             ui.label("Save as Copy").classes("text-h6")
             ui.label(
-                "A new folder will be created in the output folder containing both .csv and .xlsx files."
+                "Saves a copy of this file into your workspace."
             ).classes("text-caption text-grey-7")
-            _, default_stem = get_output_target()
+            default_stem = get_workspace_stem()
             copy_name_input = ui.input(
-                "New file / folder name", value=f"{default_stem}_copy"
+                "New file name", value=f"{default_stem}_copy"
             ).classes("w-full")
             with ui.row().classes("w-full justify-end gap-2 mt-2"):
                 ui.button("Cancel", on_click=copy_dialog.close).props("flat")
@@ -617,11 +621,6 @@ def register_batch_edit_page(
                     if not safe_name:
                         ui.notify("Enter a valid name for the copy.", type="warning")
                         return
-                    output_dir, _ = get_output_target()
-                    copy_dir = output_dir / safe_name
-                    csv_path, xlsx_path = save_records_csv_and_xlsx(
-                        copy_dir, safe_name, headers, working_rows
-                    )
                     ext = Path(session_config.source_filename or "").suffix.lower()
                     if ext in {".xlsx", ".xlsm"}:
                         workspace_name = f"{safe_name}.xlsx"
@@ -632,7 +631,7 @@ def register_batch_edit_page(
                     await storage.write_bytes(user, workspace_name, payload)
                     copy_dialog.close()
                     ui.notify(
-                        f"Saved copy to {copy_dir}/ ({csv_path.name}, {xlsx_path.name}) and workspace '{workspace_name}'.",
+                        f"Saved copy '{workspace_name}' to workspace.",
                         type="positive",
                     )
 
@@ -648,7 +647,7 @@ def register_batch_edit_page(
 
         def on_return_with_changes() -> None:
             session_config.records = [dict(r) for r in working_rows]
-            matched = detect_matching_pattern(headers, all_patterns)
+            matched = detect_matching_pattern(headers, effective_patterns)
             if matched is not None:
                 pname, psettings = matched
                 session_config.pattern_name = pname

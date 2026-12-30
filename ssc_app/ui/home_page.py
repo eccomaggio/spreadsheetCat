@@ -14,6 +14,7 @@ from ssc_app.domain.models import (
     PatternSettings,
     SessionConfig,
     UserContext,
+    load_user_patterns,
 )
 from ssc_app.io.spreadsheet_loader import (
     detect_matching_pattern_names,
@@ -100,12 +101,17 @@ def register_home_page(
     storage: StorageBackend,
     all_patterns: AllPatterns,
     active_sessions: dict[str, SessionConfig],
+    user_patterns_root: Path | None = None,
 ) -> None:
     @ui.page("/")
     async def home_page() -> None:
         user: UserContext = await user_provider.get_current_user()
-        pattern_names = list(all_patterns.keys())
-        session_config = SessionConfig()
+        user_patterns_dir = (
+            user_patterns_root / user.user_id if user_patterns_root is not None else None
+        )
+        effective_patterns = load_user_patterns(all_patterns, user_patterns_dir)
+        pattern_names = list(effective_patterns.keys())
+        session_config = SessionConfig(owner_id=user.user_id)
 
         def _open_editor_with_settings(
             settings: PatternSettings,
@@ -117,6 +123,7 @@ def register_home_page(
                 settings,
                 records=records,
                 source_filename=source_filename,
+                owner_id=user.user_id,
             )
             session_id = uuid4().hex
             active_sessions[session_id] = session_config
@@ -137,7 +144,7 @@ def register_home_page(
                     if (
                         pending_upload is None
                         or not selected_name
-                        or selected_name not in all_patterns
+                        or selected_name not in effective_patterns
                     ):
                         choose_pattern_dialog.close()
                         return
@@ -145,7 +152,7 @@ def register_home_page(
                     pending_upload = None
                     choose_pattern_dialog.close()
                     _open_editor_with_settings(
-                        all_patterns[selected_name], records, filename
+                        effective_patterns[selected_name], records, filename
                     )
 
                 ui.button("Open", on_click=confirm_choose_pattern).props(
@@ -160,9 +167,11 @@ def register_home_page(
                 ui.notify(f"Could not read '{filename}': {exc}", type="negative")
                 return
 
-            matches = detect_matching_pattern_names(headers, all_patterns)
+            matches = detect_matching_pattern_names(headers, effective_patterns)
             if len(matches) == 1:
-                _open_editor_with_settings(all_patterns[matches[0]], records, filename)
+                _open_editor_with_settings(
+                    effective_patterns[matches[0]], records, filename
+                )
             elif len(matches) > 1:
                 pending_upload = (records, filename)
                 choose_pattern_label.set_text(
@@ -512,15 +521,16 @@ def register_home_page(
                     def handle_open_blank_pattern() -> None:
                         nonlocal session_config
                         selected = pattern_select.value
-                        if not selected or selected not in all_patterns:
+                        if not selected or selected not in effective_patterns:
                             ui.notify("Select a valid pattern.", type="warning")
                             return
 
-                        settings = all_patterns[selected]
+                        settings = effective_patterns[selected]
                         blank_record = {col.title: "" for col in settings.gui.columns}
                         session_config = SessionConfig.from_settings(
                             settings,
                             records=[blank_record],
+                            owner_id=user.user_id,
                         )
                         session_id = uuid4().hex
                         active_sessions[session_id] = session_config
@@ -562,6 +572,7 @@ def register_home_page(
                         session_config = SessionConfig.from_settings(
                             settings,
                             records=[blank_record],
+                            owner_id=user.user_id,
                         )
                         session_id = uuid4().hex
                         active_sessions[session_id] = session_config

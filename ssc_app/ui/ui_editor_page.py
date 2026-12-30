@@ -17,6 +17,7 @@ from ssc_app.domain.models import (
     PatternSettings,
     SessionConfig,
     ValidationSettings,
+    load_user_patterns,
 )
 from ssc_app.domain.validation import SPECIAL_FIELD_FUNCTIONS
 from ssc_app.ports.auth import UserProvider
@@ -1171,13 +1172,16 @@ def register_ui_editor_page(
     all_patterns: AllPatterns,
     active_sessions: dict[str, SessionConfig],
     pattern_data_dir: Path,
+    user_patterns_root: Path | None = None,
 ) -> None:
     @ui.page("/editor/session/{session_id}/ui")
     async def ui_editor_page(session_id: str) -> None:
         ui.add_head_html(_UI_EDITOR_HEAD_HTML)
         user = await user_provider.get_current_user()
         session_config = active_sessions.get(session_id)
-        if session_config is None:
+        if session_config is None or (
+            session_config.owner_id and session_config.owner_id != user.user_id
+        ):
             with ui.column().classes("w-full max-w-2xl mx-auto mt-12 items-center gap-3"):
                 ui.label("Session not found.").classes("text-h6")
                 ui.button("Back to Home", on_click=lambda: ui.navigate.to("/")).props(
@@ -1185,9 +1189,19 @@ def register_ui_editor_page(
                 )
             return
 
+        user_patterns_dir = (
+            user_patterns_root / user.user_id
+            if user_patterns_root is not None
+            else pattern_data_dir
+        )
+        effective_patterns = load_user_patterns(
+            all_patterns,
+            user_patterns_dir if user_patterns_root is not None else None,
+        )
+
         base_settings = session_config.settings
-        if base_settings is None and session_config.pattern_name in all_patterns:
-            base_settings = all_patterns[session_config.pattern_name]
+        if base_settings is None and session_config.pattern_name in effective_patterns:
+            base_settings = effective_patterns[session_config.pattern_name]
         if base_settings is None:
             with ui.column().classes("w-full max-w-2xl mx-auto mt-12 items-center gap-3"):
                 ui.label("No pattern settings available to edit.").classes("text-body1")
@@ -1307,7 +1321,7 @@ def register_ui_editor_page(
             base_settings.name
             if can_edit_in_place
             else _suggest_pattern_name(
-                base_settings.name, all_patterns, pattern_data_dir
+                base_settings.name, effective_patterns, user_patterns_dir
             )
         )
         allow_overwrite = base_settings.name if can_edit_in_place else None
@@ -1362,8 +1376,8 @@ def register_ui_editor_page(
                         name = str(pattern_name_input.value or "").strip()
                         name_err = validate_new_pattern_name(
                             name,
-                            all_patterns,
-                            pattern_data_dir,
+                            effective_patterns,
+                            user_patterns_dir,
                             allow_overwrite_name=allow_overwrite,
                         )
                         if name_err is not None:
@@ -1381,7 +1395,7 @@ def register_ui_editor_page(
                                 enable_marc=enable_marc,
                                 mandatory_marc_fields=base_settings.mandatory_marc_fields,
                             )
-                            yaml_path = pattern_data_dir / f"{name}_settings.yaml"
+                            yaml_path = user_patterns_dir / f"{name}_settings.yaml"
                             new_settings.save_yaml(yaml_path)
                             reloaded = PatternSettings.from_yaml(yaml_path)
                         except ValueError as exc:
@@ -1391,11 +1405,12 @@ def register_ui_editor_page(
                             ui.notify(f"Could not save pattern: {exc}", type="negative")
                             return
 
-                        all_patterns[name] = reloaded
+                        effective_patterns[name] = reloaded
                         active_sessions[session_id] = SessionConfig.from_settings(
                             reloaded,
                             records=session_config.records,
                             source_filename=session_config.source_filename,
+                            owner_id=user.user_id,
                         )
                         ui.notify(f"Saved pattern '{name}'.", type="positive")
                         ui.navigate.to(f"/editor/session/{session_id}")
@@ -1427,7 +1442,7 @@ def register_ui_editor_page(
                         targets = sorted(selected_for_delete)
                         try:
                             deleted = delete_editable_patterns(
-                                targets, all_patterns, pattern_data_dir
+                                targets, effective_patterns, user_patterns_dir
                             )
                         except OSError as exc:
                             ui.notify(f"Could not delete pattern(s): {exc}", type="negative")
@@ -1461,8 +1476,8 @@ def register_ui_editor_page(
                 def refresh_patterns_list() -> None:
                     patterns_list_col.clear()
                     with patterns_list_col:
-                        for pname in sorted(all_patterns):
-                            psettings = all_patterns[pname]
+                        for pname in sorted(effective_patterns):
+                            psettings = effective_patterns[pname]
                             with ui.row().classes("items-center gap-2"):
                                 if psettings.editable:
                                     ui.checkbox(
