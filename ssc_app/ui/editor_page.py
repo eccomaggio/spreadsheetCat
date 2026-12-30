@@ -163,6 +163,11 @@ def register_editor_page(
         combos = settings.combos or {}
         columns = settings.gui.columns
         validation = settings.validation
+        children_by_parent: dict[str, list[Any]] = {}
+        for _col in columns:
+            _parent_name = validation.parent_combos.get(_col.name)
+            if _parent_name:
+                children_by_parent.setdefault(_parent_name, []).append(_col)
 
         def refresh_table_view() -> None:
             if not is_table_view or records_table is None:
@@ -894,9 +899,14 @@ def register_editor_page(
                         working_record = None
                         pos_label.set_text("No records")
                         for col in columns:
-                            widgets[col.name].set_value(
-                                "" if col.widget_type != "combo" else None
-                            )
+                            if col.widget_type == "combo" and col.name in validation.parent_combos:
+                                widgets[col.name].set_options(
+                                    list(combos.get(col.name, ())), value=None
+                                )
+                            else:
+                                widgets[col.name].set_value(
+                                    "" if col.widget_type != "combo" else None
+                                )
                             _set_widget_error(widgets[col.name], None)
                             _set_widget_hint(widgets[col.name], None)
                             _set_widget_bg_color(widgets[col.name], None)
@@ -930,7 +940,30 @@ def register_editor_page(
                         if draft_record is None:
                             loaded_values[col.name] = val
                         if col.widget_type == "combo":
-                            widgets[col.name].set_value(val if val != "" else None)
+                            if col.name in validation.parent_combos:
+                                parent_name = validation.parent_combos[col.name]
+                                try:
+                                    parent_col = columns[parent_name]
+                                    parent_val = _get_record_value(
+                                        rec,
+                                        parent_col.title,
+                                        parent_col.name,
+                                        parent_col.number,
+                                    )
+                                except KeyError:
+                                    parent_val = ""
+                                opts = (
+                                    list(combos.get(parent_val, ()))
+                                    if parent_val
+                                    else list(combos.get(col.name, ()))
+                                )
+                                if val and val not in opts:
+                                    opts.append(val)
+                                widgets[col.name].set_options(
+                                    opts, value=(val if val != "" else None)
+                                )
+                            else:
+                                widgets[col.name].set_value(val if val != "" else None)
                         else:
                             widgets[col.name].set_value(val)
                         err = loaded_errors.get(col.name)
@@ -975,6 +1008,24 @@ def register_editor_page(
 
                 update_field_bg(col_name, text)
                 mark_mrk_stale()
+
+                if col_name in children_by_parent:
+                    for child_col in children_by_parent[col_name]:
+                        child_widget = widgets.get(child_col.name)
+                        if child_widget is None:
+                            continue
+                        new_opts = (
+                            list(combos.get(text, ()))
+                            if text
+                            else list(combos.get(child_col.name, ()))
+                        )
+                        cur_val = child_widget.value
+                        next_val = (
+                            cur_val
+                            if (cur_val is not None and str(cur_val) in new_opts)
+                            else None
+                        )
+                        child_widget.set_options(new_opts, value=next_val)
 
                 if is_validated_field(col_name):
                     cancel_field_validation(col_name)

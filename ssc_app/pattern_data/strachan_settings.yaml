@@ -1,5 +1,6 @@
 pattern:
   name: strachan
+  editable: False
   gui:
     column_count: 6
     nav_position: bottom
@@ -7,20 +8,20 @@ pattern:
     show_table_view: True
     enable_marc:  True
     column_info:
-      - [1, 2, 0, 0, line, langs, Language of resource, []]
+      - [1, 2, 0, 0, line, langs, Language of resource, [fill_ARTBL]]
       - [1, 2, 0, 2, line, isbn, ISBN, [clear, unique, isbn]]
-      - [2, 3, 1, 0, text, title, Title, [clear]]
+      - [2, 3, 1, 0, text, title, Title, [req, clear]]
       - [2, 3, 1, 3, text, subtitle, Subtitle, [clear]]
-      - [1, 2, 0, 4, line, artist, Artist, [diagnostic_artist, clear]]
-      - [1, 3, 3, 0, line, place, "(State &) City of publication", []]
-      - [1, 3, 3, 3, line, country_name, Country of publication, []]
-      - [1, 2, 4, 0, line, publisher, Publisher name, [clear]]
-      - [1, 1, 4, 2, line, pub_year, Year of publication, [clear, year, unsure]]
+      - [1, 2, 0, 4, line, artist, Artist, [req, diagnostic_artist, clear]]
+      - [1, 3, 3, 0, line, place, "(State &) City of publication", [req]]
+      - [1, 3, 3, 3, line, country_name, Country of publication, [req]]
+      - [1, 2, 4, 0, line, publisher, Publisher name, [req, clear]]
+      - [1, 1, 4, 2, line, pub_year, Year of publication, [req, clear, year, unsure]]
       - [1, 1, 4, 3, line, copyright, Year of copyright, [clear, year, unsure]]
-      - [1, 1, 4, 4, line, pagination, Number of pages, [clear, int, unsure]]
-      - [1, 1, 4, 5, line, size, Height, [int]]
+      - [1, 1, 4, 4, line, pagination, Number of pages, [req, clear, int, unsure]]
+      - [1, 1, 4, 5, line, size, Height, [req, int]]
       - [2, 2, 6, 0, text, notes, Note, []]
-      - [1, 4, 5, 0, line, authors, Author(s), []]
+      - [1, 4, 5, 0, line, authors, Author(s), [req]]
       - [1, 2, 5, 4, line, call_number, Call number, [diagnostic_call, clear]]
       - [2, 2, 6, 2, text, hol_notes, Holding note, [clear]]
       - [1, 2, 7, 4, line, barcode, Barcode, [req, clear, unique, override, submit, barcode]]

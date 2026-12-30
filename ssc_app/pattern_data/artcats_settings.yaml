@@ -1,5 +1,6 @@
 pattern:
   name: artcats
+  editable: False
   gui:
     column_count: 6
     nav_position: bottom

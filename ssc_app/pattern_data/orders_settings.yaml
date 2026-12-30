@@ -1,0 +1,26 @@
+pattern:
+  name: orders
+  editable: False
+  gui:
+    column_count: 6
+    nav_position: bottom
+    help_position: right
+    show_table_view: True
+    enable_marc: False
+    column_info:
+      - [1, 2, 0, 0, combo, subject_consultant,Subject consultant, [req, diagnostic_subject]]
+      - [1, 2, 1, 0, combo, fund_code, Fund code, [req, diagnostic_fund, parent_subject_consultant]]
+      - [1, 2, 2, 0, combo, order_type, Order type,[req]]
+      - [2, 6, 3, 0, text, bib_info, Bibliographic information,[req, clear]]
+      - [1, 2, 7, 0, line, creator, Creator,[]]
+      - [1, 2, 7, 2, line, date, Publishing date,[]]
+      - [1, 2, 7, 4, line, isbn, ISBN,[isbn, clear]]
+      - [1, 2, 0, 2, combo, library, Library,[req]]
+      - [1, 2, 1, 2, combo, location, Location,[req, parent_library]]
+      - [1, 2, 2, 2, combo, item_policy, Item policy,[req]]
+      - [1, 2, 0, 4, combo, reporting_code_1, Reporting code 1,[clear]]
+      - [1, 2, 1, 4, combo, reporting_code_2, Reporting code 2,[clear]]
+      - [1, 2, 2, 4, combo, reporting_code_3, Reporting code 3,[clear]]
+      - [1, 2, 8, 0, line, hold_for, Hold for,[ou_id, clear]]
+      - [1, 2, 9, 0, line, notify, Notify,[ou_id, clear]]
+      - [2, 4, 8, 2, text, additional_info, Additional order instructions,[clear]]

@@ -10,6 +10,7 @@ from ssc_app.domain.models import (
 
 _ISBN_RE = re.compile(r"(?:\d{9}[\dXx]|\d{13})")
 _BARCODE_RE = re.compile(r"[367]\d{8}")
+_OU_ID_RE = re.compile(r"[24]\d{8}")
 _YEAR_RE = re.compile(r"\d{4}")
 _DATE_RE = re.compile(r"\d{8}")
 _INT_RE = re.compile(r"-?\d+")
@@ -32,6 +33,11 @@ def _validate_single_token(
     if kind == "barcode":
         if not _BARCODE_RE.fullmatch(candidate):
             return "Barcode must be 9 digits beginning with 3, 6, or 7."
+        return None
+
+    if kind == "ou_id":
+        if not _OU_ID_RE.fullmatch(candidate):
+            return "OU ID must be 9 digits beginning with 2 or 4."
         return None
 
     if kind == "year":

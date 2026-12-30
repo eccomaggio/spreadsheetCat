@@ -105,6 +105,22 @@ def test_validate_int_and_unsure() -> None:
     assert validate_field_value("abc?", unsure_int_rule) is not None
 
 
+@pytest.mark.parametrize(
+    ("value", "expected_ok"),
+    [
+        ("212345678", True),
+        ("412345678", True),
+        ("312345678", False),
+        ("21234567", False),
+        ("2123456789", False),
+        ("21234567a", False),
+    ],
+)
+def test_validate_ou_id(value: str, expected_ok: bool) -> None:
+    err = validate_field_value(value, FieldValidationRule(kind="ou_id"))
+    assert (err is None) is expected_ok
+
+
 def test_validate_record_with_artcats_settings() -> None:
     art = AllPatterns.from_directory(PATTERN_DATA_DIR)["artcats"]
     valid_row = {

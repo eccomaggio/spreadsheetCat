@@ -163,6 +163,18 @@ pattern:
     assert non_marc.gui.enable_marc is False
 
 
+def test_parent_combo_traits_are_parsed() -> None:
+    pattern_dir = (
+        Path(__file__).resolve().parent.parent / "ssc_app" / "pattern_data"
+    )
+    patterns = AllPatterns.from_directory(pattern_dir)
+    orders = patterns["orders"]
+    assert orders.validation.parent_combos["fund_code"] == "subject_consultant"
+    assert orders.validation.parent_combos["location"] == "library"
+    assert orders.combos is not None
+    assert "BODBL_Bodleian_Library" in orders.combos
+
+
 def test_for_unknown_columns_computes_grid_layout() -> None:
     headers = [f"Field {i + 1}" for i in range(8)]
     settings = PatternSettings.for_unknown_columns(headers)

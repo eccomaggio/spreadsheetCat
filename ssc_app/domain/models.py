@@ -136,8 +136,8 @@ class GuiSettings:
     columns: Columns
 
 
-ValidationKind = Literal["isbn", "barcode", "year", "date", "int"]
-VALIDATION_KINDS: frozenset[str] = frozenset({"isbn", "barcode", "year", "date", "int"})
+ValidationKind = Literal["isbn", "barcode", "ou_id", "year", "date", "int"]
+VALIDATION_KINDS: frozenset[str] = frozenset({"isbn", "barcode", "ou_id", "year", "date", "int"})
 
 
 @dataclass(frozen=True)
@@ -159,6 +159,7 @@ class ValidationSettings:
     auto_fill_on_new: dict[str, str]
     special_functions: dict[str, tuple[str, ...]] = field(default_factory=dict)
     diagnostic_patterns: dict[str, str] = field(default_factory=dict)
+    parent_combos: dict[str, str] = field(default_factory=dict)
 
     @classmethod
     def from_columns(cls, columns: Columns) -> Self:
@@ -172,6 +173,7 @@ class ValidationSettings:
         clear: set[str] = set()
         auto_fill: dict[str, str] = {}
         special_functions: dict[str, tuple[str, ...]] = {}
+        parent_combos: dict[str, str] = {}
 
         for col in columns:
             kinds: list[ValidationKind] = []
@@ -208,6 +210,13 @@ class ValidationSettings:
                             f"Column {col.name!r} has an empty 'fn_' trait"
                         )
                     fn_names.append(fn_name)
+                elif trait.startswith("parent_"):
+                    parent_col = trait.removeprefix("parent_").strip()
+                    if not parent_col:
+                        raise ValueError(
+                            f"Column {col.name!r} has an empty 'parent_' trait"
+                        )
+                    parent_combos[col.name] = parent_col
                 elif trait in VALIDATION_KINDS:
                     kinds.append(cast(ValidationKind, trait))
                 elif trait == "multi":
@@ -243,6 +252,7 @@ class ValidationSettings:
             auto_fill_on_new=auto_fill,
             special_functions=special_functions,
             diagnostic_patterns=diagnostic_patterns,
+            parent_combos=parent_combos,
         )
 
 
