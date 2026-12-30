@@ -304,7 +304,7 @@ def register_home_page(
                             on_change=lambda _e: refresh_workspace_list(),
                         ).props("dense outlined options-dense").classes("w-36")
                         sort_dir_btn = ui.button(
-                            "Greatest first",
+                            # "Greatest first",
                             icon="arrow_downward",
                             on_click=lambda: toggle_sort_direction(),
                         ).props("outline dense size=sm").tooltip(
@@ -319,10 +319,10 @@ def register_home_page(
                     nonlocal sort_descending
                     sort_descending = not sort_descending
                     if sort_descending:
-                        sort_dir_btn.set_text("Greatest first")
+                        # sort_dir_btn.set_text("Greatest first")
                         sort_dir_btn.props("icon=arrow_downward")
                     else:
-                        sort_dir_btn.set_text("Smallest first")
+                        # sort_dir_btn.set_text("Smallest first")
                         sort_dir_btn.props("icon=arrow_upward")
                     await refresh_workspace_list()
 
