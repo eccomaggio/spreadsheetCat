@@ -943,7 +943,9 @@ def register_editor_page(
                 "width: 100%;"
             )
             with ui.element("div").classes("shrink-0").style(grid_style):
-                for col in columns:
+                for col in sorted(
+                    columns, key=lambda c: (c.start_row, c.start_col, c.number)
+                ):
                     with ui.element("div").style(_cell_style(col, is_compact)) as cell:
                         cell_containers[col.name] = cell
                         is_required = col.name in validation.required_fields
