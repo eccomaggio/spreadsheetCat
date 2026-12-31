@@ -15,8 +15,7 @@ pattern:
     # multi = allow multiple values separated by spaces, ', ', or '/'
     # unsure = allow '?' and spaces for uncertain values
     # unique = validation.unique_cols
-    # override = validation.override_fieldname
-    # submit = gui.auto_submit_on_return
+    # ignore = validation.ignore_fields (skip editor validation & MARC export if value starts with @@ignore)
     # clear = gui.clear_on_new
     # diagnostic = gui.diagnostic_columns (checks that title in file matches column info)
     # Next needs parsing:
@@ -48,7 +47,7 @@ pattern:
       - [1, 2, 15, 4, line, sale_dates, Date of auction, [clear, date, multi, fn_send_to_pub_year]]
       - [3, 3, 9, 3, text, hol_notes, HOL notes, []]
       - [1, 4, 16, 0, line, donation, Donor note, [diagnostic_donor]]
-      - [1, 2, 16, 4, line, barcode, Barcode, [req, clear, unique, override, submit, barcode]]
+      - [1, 2, 16, 4, line, barcode, Barcode, [req, clear, unique, ignore, barcode]]
 
 mandatory_marc_fields:
   "000": True  # Leader

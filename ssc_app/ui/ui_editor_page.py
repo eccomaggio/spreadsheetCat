@@ -9,6 +9,7 @@ from nicegui import ui
 from nicegui.events import GenericEventArguments
 
 from ssc_app.domain.models import (
+    FLAG_TRAITS,
     MARC_INPUT_FIELDS,
     VALIDATION_KINDS,
     AllPatterns,
@@ -17,7 +18,9 @@ from ssc_app.domain.models import (
     PatternSettings,
     SessionConfig,
     ValidationSettings,
+    is_known_trait,
     load_user_patterns,
+    parse_special_function_spec,
 )
 from ssc_app.domain.validation import SPECIAL_FIELD_FUNCTIONS
 from ssc_app.ports.auth import UserProvider
@@ -1524,11 +1527,10 @@ def register_ui_editor_page(
                 with ui.column().classes("w-full gap-2"):
                     ui.label("Traits").classes("text-subtitle2 text-weight-bold")
                     with ui.row().classes("w-full gap-3 flex-wrap"):
-                        tr_req = ui.checkbox("Required (req)").props("dense")
-                        tr_unique = ui.checkbox("Unique").props("dense")
-                        tr_clear = ui.checkbox("Clear on new").props("dense")
-                        tr_submit = ui.checkbox("Submit on return").props("dense")
-                        tr_override = ui.checkbox("Override").props("dense")
+                        flag_checkboxes = {
+                            spec.key: ui.checkbox(spec.label).props("dense")
+                            for spec in FLAG_TRAITS
+                        }
 
                     with ui.row().classes("w-full items-center gap-2"):
                         val_options: dict[str, str] = {"": "None"}
@@ -1566,11 +1568,15 @@ def register_ui_editor_page(
                             label="Parent combo (parent_...)",
                         ).props("dense outlined options-dense").classes("w-52")
 
-                    tr_fns = ui.select(
-                        options=sorted(SPECIAL_FIELD_FUNCTIONS.keys()),
-                        multiple=True,
-                        label="Special functions (fn_...)",
-                    ).props("dense outlined use-chips options-dense").classes("w-full")
+                    with ui.row().classes("w-full items-center gap-2"):
+                        tr_fns = ui.select(
+                            options=sorted(SPECIAL_FIELD_FUNCTIONS.keys()),
+                            multiple=True,
+                            label="Special functions (fn_...)",
+                        ).props("dense outlined use-chips options-dense").classes("flex-1")
+                        tr_fn_arg = ui.input(
+                            label="Target/arg (optional)"
+                        ).props("dense outlined").classes("w-44")
 
                     ui.separator()
                     ui.label("MARC Mapping (Optional)").classes(
@@ -1599,16 +1605,9 @@ def register_ui_editor_page(
                             return
                         col = draft_cols[inspector_idx]
                         new_traits: list[str] = []
-                        if tr_req.value:
-                            new_traits.append("req")
-                        if tr_unique.value:
-                            new_traits.append("unique")
-                        if tr_clear.value:
-                            new_traits.append("clear")
-                        if tr_submit.value:
-                            new_traits.append("submit")
-                        if tr_override.value:
-                            new_traits.append("override")
+                        for spec in FLAG_TRAITS:
+                            if flag_checkboxes[spec.key].value:
+                                new_traits.append(spec.key)
 
                         vkind = str(tr_val_kind.value or "")
                         if vkind in VALIDATION_KINDS:
@@ -1634,8 +1633,11 @@ def register_ui_editor_page(
                         if col.widget_type == "combo" and pcol:
                             new_traits.append(f"parent_{pcol}")
 
+                        fn_arg = str(tr_fn_arg.value or "").strip()
                         for fn_name in tr_fns.value or []:
-                            new_traits.append(f"fn_{fn_name}")
+                            new_traits.append(
+                                f"fn_{fn_name}:{fn_arg}" if fn_arg else f"fn_{fn_name}"
+                            )
 
                         new_traits.extend(inspector_extra_traits)
                         col.traits = tuple(new_traits)
@@ -1667,11 +1669,8 @@ def register_ui_editor_page(
                     )
 
                     traits = list(col.traits)
-                    tr_req.set_value("req" in traits)
-                    tr_unique.set_value("unique" in traits)
-                    tr_clear.set_value("clear" in traits)
-                    tr_submit.set_value("submit" in traits)
-                    tr_override.set_value("override" in traits)
+                    for key, cb in flag_checkboxes.items():
+                        cb.set_value(key in traits)
 
                     vkind = next((t for t in traits if t in VALIDATION_KINDS), "")
                     tr_val_kind.set_value(vkind)
@@ -1716,31 +1715,30 @@ def register_ui_editor_page(
                     )
                     tr_parent.visible = col.widget_type == "combo"
 
-                    fn_vals = [
-                        t.removeprefix("fn_")
-                        for t in traits
-                        if t.startswith("fn_")
-                        and t.removeprefix("fn_") in SPECIAL_FIELD_FUNCTIONS
-                    ]
+                    fn_vals: list[str] = []
+                    fn_args: list[str] = []
+                    unknown_fn_traits: list[str] = []
+                    for t in traits:
+                        if not t.startswith("fn_"):
+                            continue
+                        raw_spec = t.removeprefix("fn_")
+                        try:
+                            fn_name, fn_arg = parse_special_function_spec(raw_spec)
+                        except ValueError:
+                            unknown_fn_traits.append(t)
+                            continue
+                        if fn_name in SPECIAL_FIELD_FUNCTIONS:
+                            fn_vals.append(fn_name)
+                            if fn_arg:
+                                fn_args.append(fn_arg)
+                        else:
+                            unknown_fn_traits.append(t)
                     tr_fns.set_value(fn_vals)
+                    tr_fn_arg.set_value(fn_args[0] if fn_args else "")
 
-                    known_flags = {
-                        "req",
-                        "unique",
-                        "clear",
-                        "submit",
-                        "override",
-                        "multi",
-                        "unsure",
-                        "diagnostic",
-                    }
                     inspector_extra_traits = [
-                        t
-                        for t in traits
-                        if t not in known_flags
-                        and t not in VALIDATION_KINDS
-                        and not t.startswith(("diagnostic_", "fill_", "parent_", "fn_"))
-                    ]
+                        t for t in traits if not is_known_trait(t)
+                    ] + unknown_fn_traits
 
                     tr_marc_field.set_value(
                         col.marc_field if col.marc_field in marc_options else ""

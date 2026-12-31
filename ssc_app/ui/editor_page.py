@@ -15,6 +15,7 @@ from ssc_app.domain.models import (
 from ssc_app.domain.validation import (
     apply_special_functions,
     format_field_hint,
+    is_record_ignored,
     validate_field_value,
     validate_record,
     validate_unique_fields,
@@ -211,12 +212,16 @@ def register_editor_page(
                 for col in columns
             )
 
+        record_is_ignored = False
+        marc_index_by_record_idx: dict[int, int] = {}
+
         def is_validated_field(col_name: str) -> bool:
             return (
                 col_name in validation.required_fields
                 or col_name in validation.field_rules
                 or col_name in validation.unique_cols
                 or col_name in validation.special_functions
+                or col_name in validation.ignore_fields
             )
 
         def update_field_bg(col_name: str, val: str) -> None:
@@ -307,14 +312,41 @@ def register_editor_page(
         def validate_single_field(
             col_name: str, col_title: str, col_index: int
         ) -> str | None:
+            nonlocal record_is_ignored
             rec = active_record()
             if rec is None:
+                record_is_ignored = False
+                ignored_badge.visible = False
                 field_errors.pop(col_name, None)
                 _set_widget_error(widgets[col_name], None)
                 return None
 
+            mapped = map_record_by_name(rec)
+            now_ignored = is_record_ignored(mapped, validation)
+            ignored_badge.visible = now_ignored
+            if now_ignored:
+                record_is_ignored = True
+                field_errors.clear()
+                for c in columns:
+                    _set_widget_error(widgets[c.name], None)
+                _set_widget_hint(widgets[col_name], None)
+                return None
+
+            if record_is_ignored:
+                record_is_ignored = False
+                restored_errors = validate_record(mapped, validation)
+                unique_errs_all = validate_unique_fields(
+                    mapped, other_mapped_records(), validation.unique_cols
+                )
+                for k, msg in unique_errs_all.items():
+                    restored_errors.setdefault(k, msg)
+                field_errors.clear()
+                field_errors.update(restored_errors)
+                for c in columns:
+                    if c.name != col_name:
+                        _set_widget_error(widgets[c.name], restored_errors.get(c.name))
+
             if col_name in validation.special_functions:
-                mapped = map_record_by_name(rec)
                 changed = apply_special_functions(
                     mapped, validation, source_field=col_name
                 )
@@ -384,7 +416,7 @@ def register_editor_page(
             asyncio.create_task(storage.write_bytes(user, workspace_name, payload))
 
         def save_current_record(*, notify: bool = False) -> bool:
-            nonlocal draft_record, working_record, current_idx
+            nonlocal draft_record, working_record, current_idx, record_is_ignored
             rec = active_record()
             if rec is None:
                 return True
@@ -396,12 +428,19 @@ def register_editor_page(
             mapped_record = map_record_by_name(rec)
             changed = apply_special_functions(mapped_record, validation)
             _sync_special_changes(rec, changed)
-            errors = validate_record(mapped_record, validation)
-            unique_errors = validate_unique_fields(
-                mapped_record, other_mapped_records(), validation.unique_cols
-            )
-            for col_name, msg in unique_errors.items():
-                errors.setdefault(col_name, msg)
+            now_ignored = is_record_ignored(mapped_record, validation)
+            record_is_ignored = now_ignored
+            ignored_badge.visible = now_ignored
+
+            if now_ignored:
+                errors: dict[str, str] = {}
+            else:
+                errors = validate_record(mapped_record, validation)
+                unique_errors = validate_unique_fields(
+                    mapped_record, other_mapped_records(), validation.unique_cols
+                )
+                for col_name, msg in unique_errors.items():
+                    errors.setdefault(col_name, msg)
 
             field_errors.clear()
             field_errors.update(errors)
@@ -723,6 +762,12 @@ def register_editor_page(
             def scroll_mrk_to_record(target_idx: int) -> None:
                 if not help_drawer.value or not mrk_pane.visible or not mrk_pretty_frame.visible:
                     return
+                export_idx = marc_index_by_record_idx.get(target_idx)
+                target_id_js = (
+                    f'doc.getElementById("mrk-rec-{export_idx}")'
+                    if export_idx is not None
+                    else "null"
+                )
                 ui.run_javascript(f"""
                     try {{
                         const frame = document.getElementById("ssc-mrk-pretty-frame");
@@ -731,7 +776,7 @@ def register_editor_page(
                             doc.querySelectorAll(".mrk-record-active").forEach((el) => {{
                                 el.classList.remove("mrk-record-active");
                             }});
-                            const target = doc.getElementById("mrk-rec-{target_idx}");
+                            const target = {target_id_js};
                             if (target) {{
                                 target.classList.add("mrk-record-active");
                                 target.scrollIntoView({{ behavior: "smooth", block: "start" }});
@@ -860,6 +905,14 @@ def register_editor_page(
                 ).classes("text-subtitle1 text-weight-bold")
                 with ui.row().classes("items-center gap-2"):
                     pos_label = ui.label().classes("text-caption text-weight-medium")
+                    ignored_badge = (
+                        ui.badge(
+                            "Ignored — skipped in validation & MARC export",
+                            color="grey-7",
+                        )
+                        .props("outline")
+                    )
+                    ignored_badge.visible = False
                     compact_btn = ui.button(
                         "Compact", icon="view_agenda", on_click=toggle_compact_mode
                     ).props("outline dense")
@@ -926,7 +979,7 @@ def register_editor_page(
                         widgets[col.name] = widget
 
             def load_record() -> None:
-                nonlocal is_loading, working_record
+                nonlocal is_loading, working_record, record_is_ignored
                 is_loading = True
                 cancel_all_validation_tasks()
                 field_errors.clear()
@@ -939,6 +992,8 @@ def register_editor_page(
                     )
                     if source_rec is None:
                         working_record = None
+                        record_is_ignored = False
+                        ignored_badge.visible = False
                         pos_label.set_text("No records")
                         for col in columns:
                             if col.widget_type == "combo" and col.name in validation.parent_combos:
@@ -964,9 +1019,13 @@ def register_editor_page(
                             f"Record {current_idx + 1} of {len(records)}"
                         )
 
+                    mapped_record = map_record_by_name(rec)
+                    now_ignored = is_record_ignored(mapped_record, validation)
+                    record_is_ignored = now_ignored
+                    ignored_badge.visible = now_ignored
+
                     loaded_errors: dict[str, str] = {}
-                    if draft_record is None:
-                        mapped_record = map_record_by_name(rec)
+                    if draft_record is None and not now_ignored:
                         loaded_errors = validate_record(mapped_record, validation)
                         unique_errors = validate_unique_fields(
                             mapped_record,
@@ -1141,13 +1200,30 @@ def register_editor_page(
                 if not records:
                     ui.notify("No records to export as MARC 21.", type="warning")
                     return
-                mapped_rows = [map_record_by_name(rec) for rec in records]
+                exportable_rows: list[dict[str, str]] = []
+                new_marc_index_by_record_idx: dict[int, int] = {}
+                ignored_count = 0
+                for idx, rec in enumerate(records):
+                    mapped = map_record_by_name(rec)
+                    if is_record_ignored(mapped, validation):
+                        ignored_count += 1
+                    else:
+                        new_marc_index_by_record_idx[idx] = len(exportable_rows)
+                        exportable_rows.append(mapped)
+
+                if not exportable_rows:
+                    ui.notify(
+                        "No non-ignored records to export as MARC 21.",
+                        type="warning",
+                    )
+                    return
+
                 safe_stem = get_workspace_stem()
                 with tempfile.TemporaryDirectory() as tmpdir:
                     output_base = Path(tmpdir) / safe_stem
                     try:
                         export_result = save_as_marc_files(
-                            mapped_rows,
+                            exportable_rows,
                             output_base,
                             settings,
                             create_chu_file=True,
@@ -1177,6 +1253,8 @@ def register_editor_page(
                     mrk_text = export_result.mrk_path.read_text(encoding="utf-8")
                     mrk_filename = export_result.mrk_path.name
 
+                marc_index_by_record_idx.clear()
+                marc_index_by_record_idx.update(new_marc_index_by_record_idx)
                 has_exported_marc = True
                 mrk_stale_badge.visible = False
                 mrk_filename_label.set_text(mrk_filename)
@@ -1186,9 +1264,14 @@ def register_editor_page(
                 if view_marc_btn is not None:
                     view_marc_btn.visible = True
 
+                excluded_note = (
+                    f" ({ignored_count} ignored record(s) excluded)"
+                    if ignored_count
+                    else ""
+                )
                 if export_result.warnings:
                     marc_report_summary.set_text(
-                        f"Saved {', '.join(created)} to workspace "
+                        f"Saved {', '.join(created)} to workspace{excluded_note} "
                         f"with {len(export_result.warnings)} warning(s):"
                     )
                     marc_report_list.clear()
@@ -1201,7 +1284,7 @@ def register_editor_page(
                     help_drawer.show()
                     scroll_mrk_to_record(current_idx)
                     ui.notify(
-                        f"Saved {', '.join(created)} to workspace (no warnings).",
+                        f"Saved {', '.join(created)} to workspace{excluded_note} (no warnings).",
                         type="positive",
                     )
 

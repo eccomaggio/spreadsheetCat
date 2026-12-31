@@ -140,6 +140,124 @@ class GuiSettings:
 ValidationKind = Literal["isbn", "barcode", "ou_id", "year", "date", "int"]
 VALIDATION_KINDS: frozenset[str] = frozenset({"isbn", "barcode", "ou_id", "year", "date", "int"})
 
+TraitKind = Literal["flag", "validation_kind", "validation_modifier", "prefix"]
+
+
+@dataclass(frozen=True)
+class TraitSpec:
+    key: str
+    kind: TraitKind
+    label: str
+    description: str = ""
+    ui_group: Literal["flag", "validation", "diagnostic", "auto_fill", "combo", "function"] = "flag"
+    implemented: bool = True
+
+
+FLAG_TRAITS: tuple[TraitSpec, ...] = (
+    TraitSpec("req", "flag", "Required (req)", "Field must be non-empty."),
+    TraitSpec("unique", "flag", "Unique", "Value must be unique across records."),
+    TraitSpec("clear", "flag", "Clear on new", "Clear field when creating a new record."),
+    TraitSpec(
+        "ignore",
+        "flag",
+        "Ignore",
+        "Skip editor validation and MARC export when value begins with @@ignore.",
+    ),
+)
+
+VALIDATION_MODIFIER_TRAITS: tuple[TraitSpec, ...] = (
+    TraitSpec(
+        "multi",
+        "validation_modifier",
+        "Multi",
+        "Allow multiple values separated by spaces, ', ', or '/'.",
+        ui_group="validation",
+    ),
+    TraitSpec(
+        "unsure",
+        "validation_modifier",
+        "Unsure (?)",
+        "Allow '?' and spaces for uncertain values.",
+        ui_group="validation",
+    ),
+)
+
+PREFIX_TRAITS: tuple[TraitSpec, ...] = (
+    TraitSpec(
+        "diagnostic_",
+        "prefix",
+        "Contains text (diagnostic_...)",
+        "Header substring match for pattern detection.",
+        ui_group="diagnostic",
+    ),
+    TraitSpec(
+        "fill_",
+        "prefix",
+        "Auto-fill on new (fill_...)",
+        "Default value when creating a new record.",
+        ui_group="auto_fill",
+    ),
+    TraitSpec(
+        "parent_",
+        "prefix",
+        "Parent combo (parent_...)",
+        "Parent combo box for dependent options.",
+        ui_group="combo",
+    ),
+    TraitSpec(
+        "fn_",
+        "prefix",
+        "Special functions (fn_...)",
+        "Special field functions triggered on validation/save.",
+        ui_group="function",
+    ),
+)
+
+DIAGNOSTIC_EXACT_TRAIT = TraitSpec(
+    "diagnostic",
+    "flag",
+    "Exact header (diagnostic)",
+    "Exact header match for pattern detection.",
+    ui_group="diagnostic",
+)
+
+TRAIT_SPECS: tuple[TraitSpec, ...] = (
+    *FLAG_TRAITS,
+    *VALIDATION_MODIFIER_TRAITS,
+    DIAGNOSTIC_EXACT_TRAIT,
+    *PREFIX_TRAITS,
+)
+
+FLAG_TRAIT_KEYS: frozenset[str] = frozenset(t.key for t in FLAG_TRAITS)
+KNOWN_SINGLE_TRAITS: frozenset[str] = (
+    frozenset(t.key for t in TRAIT_SPECS if t.kind != "prefix") | VALIDATION_KINDS
+)
+KNOWN_PREFIX_TRAITS: tuple[str, ...] = tuple(
+    t.key for t in TRAIT_SPECS if t.kind == "prefix"
+)
+
+
+def is_known_trait(trait: str) -> bool:
+    return trait in KNOWN_SINGLE_TRAITS or any(
+        trait.startswith(prefix) for prefix in KNOWN_PREFIX_TRAITS
+    )
+
+
+def parse_special_function_spec(spec: str) -> tuple[str, str | None]:
+    raw = spec.strip()
+    if not raw:
+        raise ValueError("Special function specification cannot be empty")
+    if ":" not in raw:
+        return raw, None
+    fn_name, arg = raw.split(":", 1)
+    fn_name = fn_name.strip()
+    arg = arg.strip()
+    if not fn_name or not arg:
+        raise ValueError(
+            f"Invalid special function specification {spec!r}; expected 'name' or 'name:arg'"
+        )
+    return fn_name, arg
+
 
 @dataclass(frozen=True)
 class FieldValidationRule:
@@ -153,9 +271,8 @@ class ValidationSettings:
     required_fields: frozenset[str]
     field_rules: dict[str, FieldValidationRule]
     unique_cols: frozenset[str]
-    override_fieldname: frozenset[str]
+    ignore_fields: frozenset[str]
     diagnostic_columns: frozenset[str]
-    auto_submit_on_return: frozenset[str]
     clear_on_new: frozenset[str]
     auto_fill_on_new: dict[str, str]
     special_functions: dict[str, tuple[str, ...]] = field(default_factory=dict)
@@ -167,10 +284,9 @@ class ValidationSettings:
         required: set[str] = set()
         field_rules: dict[str, FieldValidationRule] = {}
         unique: set[str] = set()
-        override: set[str] = set()
+        ignore: set[str] = set()
         diagnostic: set[str] = set()
         diagnostic_patterns: dict[str, str] = {}
-        submit: set[str] = set()
         clear: set[str] = set()
         auto_fill: dict[str, str] = {}
         special_functions: dict[str, tuple[str, ...]] = {}
@@ -178,7 +294,7 @@ class ValidationSettings:
 
         for col in columns:
             kinds: list[ValidationKind] = []
-            fn_names: list[str] = []
+            fn_specs: list[str] = []
             multi = False
             unsure = False
             for trait in col.traits:
@@ -186,8 +302,8 @@ class ValidationSettings:
                     required.add(col.name)
                 elif trait == "unique":
                     unique.add(col.name)
-                elif trait == "override":
-                    override.add(col.name)
+                elif trait == "ignore":
+                    ignore.add(col.name)
                 elif trait == "diagnostic":
                     diagnostic.add(col.name)
                 elif trait.startswith("diagnostic_"):
@@ -198,19 +314,18 @@ class ValidationSettings:
                         )
                     diagnostic.add(col.name)
                     diagnostic_patterns[col.name] = needle
-                elif trait == "submit":
-                    submit.add(col.name)
                 elif trait == "clear":
                     clear.add(col.name)
                 elif trait.startswith("fill_"):
                     auto_fill[col.name] = trait.removeprefix("fill_").replace("_", " ")
                 elif trait.startswith("fn_"):
-                    fn_name = trait.removeprefix("fn_")
-                    if not fn_name:
+                    raw_spec = trait.removeprefix("fn_")
+                    if not raw_spec.strip():
                         raise ValueError(
                             f"Column {col.name!r} has an empty 'fn_' trait"
                         )
-                    fn_names.append(fn_name)
+                    fn_name, fn_arg = parse_special_function_spec(raw_spec)
+                    fn_specs.append(f"{fn_name}:{fn_arg}" if fn_arg is not None else fn_name)
                 elif trait.startswith("parent_"):
                     parent_col = trait.removeprefix("parent_").strip()
                     if not parent_col:
@@ -239,16 +354,15 @@ class ValidationSettings:
                     multi=multi,
                     unsure=unsure,
                 )
-            if fn_names:
-                special_functions[col.name] = tuple(fn_names)
+            if fn_specs:
+                special_functions[col.name] = tuple(fn_specs)
 
         return cls(
             required_fields=frozenset(required),
             field_rules=field_rules,
             unique_cols=frozenset(unique),
-            override_fieldname=frozenset(override),
+            ignore_fields=frozenset(ignore),
             diagnostic_columns=frozenset(diagnostic),
-            auto_submit_on_return=frozenset(submit),
             clear_on_new=frozenset(clear),
             auto_fill_on_new=auto_fill,
             special_functions=special_functions,

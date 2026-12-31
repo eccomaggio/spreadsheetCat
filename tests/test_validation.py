@@ -13,6 +13,7 @@ from ssc_app.domain.validation import (
     format_date_hint,
     format_field_hint,
     format_isbn_hint,
+    is_record_ignored,
     validate_field_value,
     validate_record,
     validate_records,
@@ -240,3 +241,44 @@ def test_format_isbn_hint() -> None:
         format_field_hint("20250814", FieldValidationRule(kind="date"))
         == "14th August, 2025"
     )
+
+
+def test_apply_special_functions_send_year_with_target_arg() -> None:
+    cols = Columns(
+        [
+            [1, 1, 0, 0, "line", "sale_dates", "Sale dates", ["date", "multi", "fn_send_year:auction_year"]],
+            [1, 1, 0, 1, "line", "auction_year", "Auction year", ["year"]],
+        ]
+    )
+    settings = ValidationSettings.from_columns(cols)
+    assert settings.special_functions == {"sale_dates": ("send_year:auction_year",)}
+
+    rec = {"sale_dates": "20261226, 20270105", "auction_year": "", "pub_year": ""}
+    changed = apply_special_functions(rec, settings, source_field="sale_dates")
+    assert changed == {"auction_year": "2026"}
+    assert rec["auction_year"] == "2026"
+    assert rec["pub_year"] == ""
+
+    # Already populated target column is left untouched
+    rec_filled = {"sale_dates": "20261226", "auction_year": "2024"}
+    assert apply_special_functions(rec_filled, settings, source_field="sale_dates") == {}
+    assert rec_filled["auction_year"] == "2024"
+
+
+@pytest.mark.parametrize(
+    ("barcode_val", "expected"),
+    [
+        ("@@ignore", True),
+        ("@@IGNORE check later", True),
+        ("  @@Ignore: needs research", True),
+        ("@@ignored", False),
+        ("ignore check later", False),
+        ("Please @@ignore", False),
+        ("308241108", False),
+        ("", False),
+    ],
+)
+def test_is_record_ignored(barcode_val: str, expected: bool) -> None:
+    cols = Columns([[1, 1, 0, 0, "line", "barcode", "Barcode", ["ignore", "barcode"]]])
+    settings = ValidationSettings.from_columns(cols)
+    assert is_record_ignored({"barcode": barcode_val}, settings) is expected

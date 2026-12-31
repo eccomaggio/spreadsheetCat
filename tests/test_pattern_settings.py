@@ -3,11 +3,17 @@ from pathlib import Path
 import pytest
 
 from ssc_app.domain.models import (
+    FLAG_TRAIT_KEYS,
+    FLAG_TRAITS,
     AllPatterns,
+    Columns,
     FieldValidationRule,
     PatternSettings,
     SessionConfig,
+    ValidationSettings,
+    is_known_trait,
     load_user_patterns,
+    parse_special_function_spec,
 )
 
 PATTERN_DATA_DIR = Path(__file__).resolve().parent.parent / "ssc_app" / "pattern_data"
@@ -244,4 +250,45 @@ def test_for_unknown_columns_computes_grid_layout() -> None:
     assert settings_28.gui.column_count == 4
     assert settings_28.gui.columns[27].start_row == 6
     assert settings_28.gui.columns[27].start_col == 3
+
+
+def test_centralized_trait_metadata_and_ignore_trait() -> None:
+    assert "submit" not in FLAG_TRAIT_KEYS
+    assert not is_known_trait("submit")
+    assert "override" not in FLAG_TRAIT_KEYS
+    assert not is_known_trait("override")
+    assert "ignore" in FLAG_TRAIT_KEYS
+    assert is_known_trait("ignore")
+    ignore_spec = next(spec for spec in FLAG_TRAITS if spec.key == "ignore")
+    assert ignore_spec.implemented is True
+
+    assert is_known_trait("req")
+    assert is_known_trait("isbn")
+    assert is_known_trait("multi")
+    assert is_known_trait("diagnostic")
+    assert is_known_trait("diagnostic_donor")
+    assert is_known_trait("fill_ARTBL")
+    assert is_known_trait("parent_library")
+    assert is_known_trait("fn_send_year:custom_year")
+    assert not is_known_trait("unknown_trait")
+
+    cols = Columns([[1, 1, 0, 0, "line", "barcode", "Barcode", ["ignore", "req"]]])
+    validation = ValidationSettings.from_columns(cols)
+    assert validation.ignore_fields == frozenset({"barcode"})
+    assert validation.required_fields == frozenset({"barcode"})
+
+
+def test_parse_special_function_spec_supports_optional_arg() -> None:
+    assert parse_special_function_spec("send_to_pub_year") == ("send_to_pub_year", None)
+    assert parse_special_function_spec("send_year:custom_year") == (
+        "send_year",
+        "custom_year",
+    )
+
+    with pytest.raises(ValueError, match="cannot be empty"):
+        parse_special_function_spec("   ")
+    with pytest.raises(ValueError, match="Invalid special function specification"):
+        parse_special_function_spec("send_year:")
+    with pytest.raises(ValueError, match="Invalid special function specification"):
+        parse_special_function_spec(":pub_year")
 

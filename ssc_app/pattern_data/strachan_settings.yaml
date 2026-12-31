@@ -24,7 +24,7 @@ pattern:
       - [1, 4, 5, 0, line, authors, Author(s), [req]]
       - [1, 2, 5, 4, line, call_number, Call number, [diagnostic_call, clear]]
       - [2, 2, 6, 2, text, hol_notes, Holding note, [clear]]
-      - [1, 2, 7, 4, line, barcode, Barcode, [req, clear, unique, override, submit, barcode]]
+      - [1, 2, 7, 4, line, barcode, Barcode, [req, clear, unique, ignore, barcode]]
 
 mandatory_marc_fields:
   "000": True

@@ -6,6 +6,7 @@ from ssc_app.domain.models import (
     FieldValidationRule,
     ValidationKind,
     ValidationSettings,
+    parse_special_function_spec,
 )
 
 _ISBN_RE = re.compile(r"(?:\d{9}[\dXx]|\d{13})")
@@ -15,6 +16,17 @@ _YEAR_RE = re.compile(r"\d{4}")
 _DATE_RE = re.compile(r"\d{8}")
 _INT_RE = re.compile(r"-?\d+")
 _MULTI_SPLIT_RE = re.compile(r"\s*,\s*|\s*/\s*|\s+")
+_IGNORE_PREFIX_RE = re.compile(r"^\s*@@ignore\b", re.IGNORECASE)
+
+
+def is_record_ignored(
+    record: Mapping[str, str], settings: ValidationSettings
+) -> bool:
+    for field_name in settings.ignore_fields:
+        value = record.get(field_name) or ""
+        if _IGNORE_PREFIX_RE.match(value):
+            return True
+    return False
 
 
 def _validate_single_token(
@@ -225,15 +237,20 @@ def format_field_hint(value: str, rule: FieldValidationRule) -> str | None:
     return None
 
 
-SpecialFieldFn = Callable[[str, Mapping[str, str], ValidationSettings], dict[str, str]]
+SpecialFieldFn = Callable[
+    [str, Mapping[str, str], ValidationSettings, str | None],
+    dict[str, str],
+]
 
 
-def send_to_pub_year(
+def send_year(
     source_col: str,
     record: Mapping[str, str],
     settings: ValidationSettings,
+    target_col: str | None = None,
 ) -> dict[str, str]:
-    if (record.get("pub_year") or "").strip():
+    dest_col = (target_col or "pub_year").strip()
+    if not dest_col or (record.get(dest_col) or "").strip():
         return {}
     source_val = (record.get(source_col) or "").strip()
     if not source_val:
@@ -249,12 +266,13 @@ def send_to_pub_year(
     if rule is not None and rule.unsure:
         first_token = re.sub(r"[?\s]+", "", first_token)
     if len(first_token) >= 4 and first_token[:4].isdigit():
-        return {"pub_year": first_token[:4]}
+        return {dest_col: first_token[:4]}
     return {}
 
 
 SPECIAL_FIELD_FUNCTIONS: dict[str, SpecialFieldFn] = {
-    "send_to_pub_year": send_to_pub_year,
+    "send_year": send_year,
+    "send_to_pub_year": send_year,
 }
 
 
@@ -276,11 +294,12 @@ def apply_special_functions(
         field_names = tuple(settings.special_functions)
 
     for col_name in field_names:
-        for fn_name in settings.special_functions[col_name]:
+        for fn_spec in settings.special_functions[col_name]:
+            fn_name, fn_arg = parse_special_function_spec(fn_spec)
             fn = SPECIAL_FIELD_FUNCTIONS.get(fn_name)
             if fn is None:
                 raise ValueError(f"Unknown special validation function: {fn_name!r}")
-            updates = fn(col_name, record, settings)
+            updates = fn(col_name, record, settings, fn_arg)
             for target_col, new_val in updates.items():
                 if new_val != record.get(target_col, ""):
                     record[target_col] = new_val
