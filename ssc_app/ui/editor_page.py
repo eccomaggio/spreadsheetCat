@@ -920,18 +920,6 @@ def register_editor_page(
                         "Table View", icon="table_rows", on_click=toggle_table_view
                     ).props("outline dense")
                     ui.button(
-                        "Batch edit",
-                        icon="edit_note",
-                        on_click=lambda: ui.navigate.to(
-                            f"/editor/session/{session_id}/batch"
-                        ),
-                    ).props("outline dense")
-                    ui.button(
-                        "Edit UI",
-                        icon="dashboard_customize",
-                        on_click=lambda: on_edit_ui(),
-                    ).props("outline dense")
-                    ui.button(
                         "Help", icon="help_outline", on_click=toggle_help_drawer
                     ).props("outline dense")
 
@@ -1450,6 +1438,21 @@ def register_editor_page(
                     "Skip checks for pre-existing records", value=False
                 ).classes("ml-2")
                 ui.space()
-                ui.button("Close", on_click=on_close_click).props("outline dense")
+                ui.button(
+                    "Batch edit",
+                    icon="edit_note",
+                    on_click=lambda: ui.navigate.to(
+                        f"/editor/session/{session_id}/batch"
+                    ),
+                ).props("outline dense")
+                ui.button(
+                    "Edit UI",
+                    icon="dashboard_customize",
+                    on_click=lambda: on_edit_ui(),
+                ).props("outline dense")
+                ui.separator().props("vertical").classes("mx-1")
+                ui.button("Close", on_click=on_close_click).props(
+                    "color=negative dense"
+                )
 
         load_record()

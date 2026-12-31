@@ -539,7 +539,7 @@ def register_home_page(
             await refresh_workspace_list()
 
             with ui.card().classes("w-full gap-2"):
-                ui.label("2. Open a blank file using this pattern:").classes(
+                ui.label("2. Choose a template:").classes(
                     "text-subtitle1 text-weight-medium"
                 )
                 with ui.row().classes("w-full items-end gap-2 no-wrap"):
@@ -568,31 +568,36 @@ def register_home_page(
                         ui.navigate.to(f"/editor/session/{session_id}")
 
                     ui.button(
-                        "Open Blank File",
+                        "Open Blank File With This Template",
                         on_click=handle_open_blank_pattern,
                     ).props("color=primary")
 
             with ui.card().classes("w-full gap-2"):
-                ui.label("3. Open a new file with this many columns:").classes(
+                col_count_heading = ui.label().classes(
                     "text-subtitle1 text-weight-medium"
                 )
-                with ui.row().classes("w-full items-end gap-2 no-wrap"):
-                    col_count_input = ui.number(
-                        label="Number of columns (1–30)",
-                        value=1,
-                        min=1,
-                        max=30,
-                        step=1,
-                        precision=0,
-                        format="%.0f",
-                    ).classes("flex-grow")
+                with ui.row().classes("w-full items-center gap-3 no-wrap"):
+                    col_count_slider = (
+                        ui.slider(min=1, max=30, step=1, value=1)
+                        .props("label")
+                        .classes("flex-grow")
+                    )
+                    col_count_heading.bind_text_from(
+                        col_count_slider,
+                        "value",
+                        backward=lambda v: (
+                            f"3. Open a new file with {int(v or 1)} "
+                            f"column{'s' if int(v or 1) != 1 else ''}:"
+                        ),
+                    )
 
                     def handle_open_new_columns() -> None:
                         nonlocal session_config
-                        raw_val = col_count_input.value
+                        raw_val = col_count_slider.value
                         if raw_val is None or not (1 <= int(raw_val) <= 30):
                             ui.notify(
-                                "Enter an integer between 1 and 30.", type="warning"
+                                "Select a number of columns between 1 and 30.",
+                                type="warning",
                             )
                             return
 
@@ -610,7 +615,7 @@ def register_home_page(
                         ui.navigate.to(f"/editor/session/{session_id}")
 
                     ui.button(
-                        "Open New File",
+                        "Open",
                         on_click=handle_open_new_columns,
                     ).props("color=primary")
 
