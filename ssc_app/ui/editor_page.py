@@ -889,7 +889,7 @@ def register_editor_page(
             if is_table_view:
                 table_view_btn.props(remove="outline")
                 table_view_btn.props("unelevated color=primary")
-                main_column.style(replace="height: calc(100vh - 32px); overflow: hidden;")
+                main_column.style(replace="height: calc(100vh - 80px); overflow: hidden;")
                 table_container.visible = True
                 refresh_table_view()
             else:
@@ -1416,7 +1416,8 @@ def register_editor_page(
                 records_table.on("rowClick", on_table_row_click)
             table_container.visible = False
 
-            with ui.row().classes("w-full items-center gap-1 mt-1 shrink-0"):
+        with ui.footer().classes("bg-white text-dark border-t px-2 py-1"):
+            with ui.row().classes("w-full items-center gap-1"):
                 ui.button("First", on_click=lambda: go_to(0)).props("outline dense")
                 ui.button(
                     icon="arrow_back", on_click=lambda: go_to(current_idx - 1)
@@ -1451,4 +1452,4 @@ def register_editor_page(
                 ui.space()
                 ui.button("Close", on_click=on_close_click).props("outline dense")
 
-            load_record()
+        load_record()
