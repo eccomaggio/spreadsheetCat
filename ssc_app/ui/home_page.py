@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import Sequence
 from io import BytesIO
 from pathlib import Path
 from uuid import uuid4
@@ -37,6 +38,7 @@ def _unique_workspace_filename(desired_name: str, existing_names: set[str]) -> s
 
 
 _EDITABLE_SPREADSHEET_EXTS = {".csv", ".tsv", ".txt", ".xlsx", ".xls", ".xlsm"}
+_QUICK_OPEN_EXT_PRIORITY = (".csv", ".tsv", ".txt", ".xlsx", ".xls", ".xlsm")
 
 
 def _workspace_family_stem(filename: str) -> str:
@@ -51,6 +53,15 @@ def _is_editable_spreadsheet(filename: str) -> bool:
     if filename.endswith(".CHU.xlsx") or filename.endswith("_deleted.csv"):
         return False
     return Path(filename).suffix.lower() in _EDITABLE_SPREADSHEET_EXTS
+
+
+def _pick_quick_open_filename(members: Sequence[FileRecord]) -> str | None:
+    editable = [rec.filename for rec in members if _is_editable_spreadsheet(rec.filename)]
+    for ext in _QUICK_OPEN_EXT_PRIORITY:
+        for filename in editable:
+            if Path(filename).suffix.lower() == ext:
+                return filename
+    return None
 
 
 def _is_previewable_text(filename: str) -> bool:
@@ -474,15 +485,35 @@ def register_home_page(
                                             ui.label(
                                                 f"{stem} ({len(members)} file{'s' if len(members) != 1 else ''})"
                                             ).classes("text-body2 text-weight-medium")
-                                            ui.button(
-                                                "Download as .zip",
-                                                icon="folder_zip",
-                                                on_click=lambda _e, s=stem, m=list(members): download_family_zip(
-                                                    s, m
-                                                ),
-                                            ).props(
-                                                'outline dense size=sm onclick="event.stopPropagation()"'
+                                            quick_open_target = _pick_quick_open_filename(
+                                                members
                                             )
+                                            with ui.row().classes(
+                                                "items-center gap-1 shrink-0"
+                                            ):
+                                                if quick_open_target is not None:
+                                                    ui.button(
+                                                        "Quick open",
+                                                        icon="open_in_new",
+                                                        on_click=lambda _e, fn=quick_open_target: open_workspace_file(
+                                                            fn
+                                                        ),
+                                                    ).props(
+                                                        'outline dense size=sm color=primary onclick="event.stopPropagation()"'
+                                                    ).tooltip(
+                                                        f"Open {quick_open_target}"
+                                                    )
+                                                ui.button(
+                                                    "Download",
+                                                    icon="folder_zip",
+                                                    on_click=lambda _e, s=stem, m=list(members): download_family_zip(
+                                                        s, m
+                                                    ),
+                                                ).props(
+                                                    'outline dense size=sm onclick="event.stopPropagation()"'
+                                                ).tooltip(
+                                                    "Download family as .zip"
+                                                )
                                     with ui.column().classes("w-full gap-1 p-1.5"):
                                         for rec in members:
                                             _render_file_row(rec)
