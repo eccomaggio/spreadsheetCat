@@ -587,19 +587,12 @@ def register_batch_edit_page(
 
         async def on_overwrite_save() -> None:
             safe_stem = get_workspace_stem()
-            source_name = Path(session_config.source_filename or f"{safe_stem}.csv").name
-            ext = Path(source_name).suffix.lower()
-            if ext in {".xlsx", ".xlsm"}:
-                workspace_name = f"{safe_stem}.xlsx"
-                payload = serialize_records_xlsx_bytes(headers, working_rows)
-            else:
-                workspace_name = (
-                    source_name if ext in {".csv", ".tsv", ".txt"} else f"{safe_stem}.csv"
-                )
-                payload = serialize_records_csv_bytes(headers, working_rows)
-            await storage.write_bytes(user, workspace_name, payload)
+            csv_payload = serialize_records_csv_bytes(headers, working_rows)
+            xlsx_payload = serialize_records_xlsx_bytes(headers, working_rows)
+            await storage.write_bytes(user, f"{safe_stem}.csv", csv_payload)
+            await storage.write_bytes(user, f"{safe_stem}.xlsx", xlsx_payload)
             ui.notify(
-                f"Overwrote '{workspace_name}' in workspace.",
+                f"Overwrote '{safe_stem}.csv' and '{safe_stem}.xlsx' in workspace.",
                 type="positive",
             )
 
@@ -621,17 +614,13 @@ def register_batch_edit_page(
                     if not safe_name:
                         ui.notify("Enter a valid name for the copy.", type="warning")
                         return
-                    ext = Path(session_config.source_filename or "").suffix.lower()
-                    if ext in {".xlsx", ".xlsm"}:
-                        workspace_name = f"{safe_name}.xlsx"
-                        payload = serialize_records_xlsx_bytes(headers, working_rows)
-                    else:
-                        workspace_name = f"{safe_name}.csv"
-                        payload = serialize_records_csv_bytes(headers, working_rows)
-                    await storage.write_bytes(user, workspace_name, payload)
+                    csv_payload = serialize_records_csv_bytes(headers, working_rows)
+                    xlsx_payload = serialize_records_xlsx_bytes(headers, working_rows)
+                    await storage.write_bytes(user, f"{safe_name}.csv", csv_payload)
+                    await storage.write_bytes(user, f"{safe_name}.xlsx", xlsx_payload)
                     copy_dialog.close()
                     ui.notify(
-                        f"Saved copy '{workspace_name}' to workspace.",
+                        f"Saved copy '{safe_name}.csv' and '{safe_name}.xlsx' to workspace.",
                         type="positive",
                     )
 

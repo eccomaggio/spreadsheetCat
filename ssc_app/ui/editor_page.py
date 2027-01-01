@@ -4,11 +4,10 @@ from datetime import date
 from pathlib import Path
 import tempfile
 from typing import Any, Literal
-from typing import Any, Callable, Literal
 
 from nicegui import ui
 
-from ssc_app.application.marc_21 import format_mrk_as_html, save_as_marc_files
+from ssc_app.application.marc21 import MARC21_EXPORTER
 from ssc_app.domain.models import (
     AllPatterns,
     PatternSettings,
@@ -29,6 +28,7 @@ from ssc_app.io.spreadsheet_loader import (
     serialize_records_xlsx_bytes,
 )
 from ssc_app.ports.auth import UserProvider
+from ssc_app.ports.exporter import RecordExporter
 from ssc_app.ports.storage import StorageBackend
 from ssc_app.ui.field_traits import (
     HINT_SPECS,
@@ -192,6 +192,7 @@ def register_editor_page(
         loaded_values: dict[str, str] = {}
         pending_validation_tasks: dict[str, asyncio.Task[None]] = {}
         combos = settings.combos or {}
+        exporter: RecordExporter = MARC21_EXPORTER
         columns = settings.gui.columns
         validation = settings.validation
         children_by_parent: dict[str, list[Any]] = {}
@@ -418,17 +419,14 @@ def register_editor_page(
                 for r in records
             ]
 
-            source_name = Path(session_config.source_filename or f"{safe_stem}.csv").name
-            ext = Path(source_name).suffix.lower()
-            if ext in {".xlsx", ".xlsm"}:
-                workspace_name = f"{safe_stem}.xlsx"
-                payload = serialize_records_xlsx_bytes(headers, export_rows)
-            else:
-                workspace_name = (
-                    source_name if ext in {".csv", ".tsv", ".txt"} else f"{safe_stem}.csv"
-                )
-                payload = serialize_records_csv_bytes(headers, export_rows)
-            asyncio.create_task(storage.write_bytes(user, workspace_name, payload))
+            csv_payload = serialize_records_csv_bytes(headers, export_rows)
+            xlsx_payload = serialize_records_xlsx_bytes(headers, export_rows)
+            asyncio.create_task(
+                storage.write_bytes(user, f"{safe_stem}.csv", csv_payload)
+            )
+            asyncio.create_task(
+                storage.write_bytes(user, f"{safe_stem}.xlsx", xlsx_payload)
+            )
 
         def save_current_record(*, notify: bool = False) -> bool:
             nonlocal draft_record, working_record, current_idx, record_is_ignored
@@ -737,7 +735,7 @@ def register_editor_page(
                     .classes("w-full flex-1 border rounded bg-white")
                     .style("height: calc(100vh - 132px);")
                 )
-                mrk_pretty_frame._props["srcdoc"] = format_mrk_as_html("")
+                mrk_pretty_frame._props["srcdoc"] = exporter.render_preview_html("")
 
                 with (
                     ui.scroll_area()
@@ -1427,36 +1425,25 @@ def register_editor_page(
                 with tempfile.TemporaryDirectory() as tmpdir:
                     output_base = Path(tmpdir) / safe_stem
                     try:
-                        export_result = save_as_marc_files(
+                        export_result = exporter.export(
                             exportable_rows,
                             output_base,
                             settings,
-                            create_chu_file=True,
                             user=user,
                         )
                     except Exception as exc:
                         ui.notify(f"Failed to save MARC 21 files: {exc}", type="negative")
                         return
-                    created = [
-                        export_result.mrk_path.name,
-                        export_result.mrc_path.name,
-                        export_result.log_path.name,
-                    ]
-                    if export_result.chu_path is not None:
-                        created.insert(2, export_result.chu_path.name)
-
-                    export_paths = [
-                        export_result.mrk_path,
-                        export_result.mrc_path,
-                        export_result.log_path,
-                    ]
-                    if export_result.chu_path is not None:
-                        export_paths.append(export_result.chu_path)
+                    export_paths = list(export_result.primary_files.values())
+                    if export_result.log_path is not None:
+                        export_paths.append(export_result.log_path)
+                    created = [p.name for p in export_paths]
                     for p in export_paths:
                         await storage.write_bytes(user, p.name, p.read_bytes())
 
-                    mrk_text = export_result.mrk_path.read_text(encoding="utf-8")
-                    mrk_filename = export_result.mrk_path.name
+                    mrk_path = export_result.primary_files["mrk"]
+                    mrk_text = mrk_path.read_text(encoding="utf-8")
+                    mrk_filename = mrk_path.name
 
                 marc_index_by_record_idx.clear()
                 marc_index_by_record_idx.update(new_marc_index_by_record_idx)
@@ -1464,7 +1451,7 @@ def register_editor_page(
                 mrk_stale_badge.visible = False
                 mrk_filename_label.set_text(mrk_filename)
                 mrk_raw_label.set_text(mrk_text)
-                mrk_pretty_frame._props["srcdoc"] = format_mrk_as_html(mrk_text)
+                mrk_pretty_frame._props["srcdoc"] = exporter.render_preview_html(mrk_text)
                 mrk_pretty_frame.update()
                 if view_marc_btn is not None:
                     view_marc_btn.visible = True

@@ -8,6 +8,7 @@ from ssc_app.application.marc_21 import (
     format_mrk_as_html,
     save_as_marc_files,
 )
+from ssc_app.application.marc21 import MARC21_EXPORTER, build_245, norm_isbn, parse_row
 from ssc_app.domain.models import AllPatterns, PatternSettings, UserContext
 
 PATTERN_DATA_DIR = Path(__file__).resolve().parent.parent / "ssc_app" / "pattern_data"
@@ -191,3 +192,59 @@ def test_format_mrk_as_html_renders_records_and_escapes_content() -> None:
     assert '<span class="mrk-sf">$a</span>' in rendered
     assert '<span class="mrk-sf">$b</span>' in rendered
     assert "A &lt;Sample&gt; &amp; Title" in rendered
+
+
+def test_marc21_exporter_port_and_edge_case_fixes(tmp_path: Path) -> None:
+    patterns = AllPatterns.from_directory(PATTERN_DATA_DIR)
+    artcats = patterns["artcats"]
+
+    warnings: list[str] = []
+    isbn = norm_isbn("12345", 0, warnings=warnings)
+    assert isbn == "12345"
+    assert any("non-standard isbn" in w for w in warnings)
+
+    from datetime import datetime, timezone
+
+    rec = parse_row(
+        {
+            "title": "Main*//*Alt*//*Extra",
+            "langs": "",
+            "barcode": "300000001",
+        },
+        0,
+        datetime.now(timezone.utc),
+        artcats,
+        warnings=warnings,
+    )
+    res_245 = build_245(rec)
+    assert isinstance(res_245.is_ok, list)
+    assert len(res_245.is_ok) == 2
+
+    export_result = MARC21_EXPORTER.export(
+        [
+            {
+                "sublib": "ARTBL",
+                "langs": "English",
+                "title": "Exporter Port Test",
+                "country_name": "England",
+                "place": "Oxford",
+                "publisher": "OUP",
+                "pub_year": "2026",
+                "pagination": "10",
+                "size": "20",
+                "illustrations": "None",
+                "barcode": "300999888",
+            }
+        ],
+        tmp_path / "port_out",
+        artcats,
+    )
+    assert "mrk" in export_result.primary_files
+    assert "mrc" in export_result.primary_files
+    assert "chu" in export_result.primary_files
+    assert export_result.log_path is not None
+    assert export_result.primary_files["mrk"].is_file()
+    html_preview = MARC21_EXPORTER.render_preview_html(
+        export_result.primary_files["mrk"].read_text(encoding="utf-8")
+    )
+    assert "Exporter Port Test" in html_preview
