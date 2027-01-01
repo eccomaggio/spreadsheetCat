@@ -11,7 +11,7 @@ from ssc_app.application.marc21.writers import (
     write_chu_file,
     write_marc21_files,
 )
-from ssc_app.domain.models import PatternSettings, UserContext
+from ssc_app.domain.models import MARC_INPUT_FIELDS, PatternSettings, UserContext
 from ssc_app.ports.exporter import ExportResult
 
 
@@ -93,6 +93,7 @@ class Marc21Exporter:
 
     id: str = "marc21"
     label: str = "MARC 21"
+    target_fields: frozenset[str] = MARC_INPUT_FIELDS
 
     def export(
         self,

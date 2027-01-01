@@ -21,6 +21,7 @@ class RecordExporter(Protocol):
 
     id: str
     label: str
+    target_fields: frozenset[str]
 
     def export(
         self,

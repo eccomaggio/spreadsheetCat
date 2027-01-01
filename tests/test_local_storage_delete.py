@@ -5,11 +5,11 @@ import sqlite3
 import pytest
 
 from ssc_app.adapters.local import LocalFileStorage
+from ssc_app.application.workspace import unique_workspace_stem
 from ssc_app.domain.models import FileRecord, UserContext, WorkflowStatus
 from ssc_app.ui.home_page import (
     _is_editable_spreadsheet,
     _sort_workspace_files,
-    _unique_workspace_filename,
     _workspace_family_stem,
 )
 
@@ -81,8 +81,8 @@ async def test_delete_file_removes_tsv_and_sqlite_record(tmp_path: Path) -> None
 
 def test_unique_workspace_filename_auto_renames_duplicates() -> None:
     existing = {"orders.csv", "orders_2.csv"}
-    assert _unique_workspace_filename("new.csv", existing) == "new.csv"
-    assert _unique_workspace_filename("orders.csv", existing) == "orders_3.csv"
+    assert unique_workspace_stem("new.csv", existing) == "new"
+    assert unique_workspace_stem("orders.csv", existing) == "orders_3"
 
 
 def test_sort_workspace_files_all_modes_and_directions() -> None:

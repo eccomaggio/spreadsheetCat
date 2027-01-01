@@ -61,13 +61,14 @@ def _record_signature(rec: PyRecord) -> tuple[str, list[tuple[str, tuple[str, st
                     if not (sf.code == "z" and sf.value == "Anonymous donation")
                 ]
             val = "|".join(f"${sf.code}{sf.value}" for sf in subfields)
-            if fld.tag == "500":
+            if fld.tag in ("500", "876"):
                 val = re.sub(
                     r"donation [A-Z][a-z]{2} \d{4}",
                     "donation <MMM YYYY>",
                     val,
                 )
-                val = re.sub(r" {2,}", " ", val)
+                if fld.tag == "500":
+                    val = re.sub(r" {2,}", " ", val)
         ind = (fld.indicator1, fld.indicator2) if not fld.is_control_field() else None
         fields_sig.append((fld.tag, ind, val))
     return (_normalize_leader(str(rec.leader)), fields_sig)

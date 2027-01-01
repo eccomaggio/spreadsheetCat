@@ -1,13 +1,14 @@
 import asyncio
 from collections.abc import Callable
-from datetime import date
+import logging
 from pathlib import Path
 import tempfile
-from typing import Any, Literal
+from typing import Any
 
 from nicegui import ui
 
 from ssc_app.application.marc21 import MARC21_EXPORTER
+from ssc_app.application.workspace import save_dataset_dual_format
 from ssc_app.domain.models import (
     AllPatterns,
     PatternSettings,
@@ -22,51 +23,29 @@ from ssc_app.domain.validation import (
     validate_record,
     validate_unique_fields,
 )
-from ssc_app.io.spreadsheet_loader import (
-    append_deleted_record_csv,
-    serialize_records_csv_bytes,
-    serialize_records_xlsx_bytes,
-)
+from ssc_app.io.spreadsheet_loader import append_deleted_record_csv
 from ssc_app.ports.auth import UserProvider
 from ssc_app.ports.exporter import RecordExporter
 from ssc_app.ports.storage import StorageBackend
+from ssc_app.ui.editor_help_drawer import (
+    HelpMrkDrawer,
+    load_help_html as _load_help_html,
+    resolve_help_file as _resolve_help_file,
+    resolve_help_side as _resolve_help_side,
+)
+from ssc_app.ui.editor_widgets import (
+    attach_field_trait_icons,
+    set_widget_bg_color as _set_widget_bg_color,
+    set_widget_error as _set_widget_error,
+    set_widget_hint as _set_widget_hint,
+)
 from ssc_app.ui.field_traits import (
     HINT_SPECS,
     SNIPPET_SPECS,
-    HintSpec,
-    SnippetSpec,
-    append_snippet,
-    format_donor_note,
-    has_prefix_marker,
-    insert_at_cursor,
-    toggle_prefix_marker,
 )
 
 VALIDATION_DEBOUNCE_SECONDS = 0.5
-
-
-def _resolve_help_side(help_position: str) -> Literal["left", "right"]:
-    return "left" if help_position == "left" else "right"
-
-
-def _resolve_help_file(settings: PatternSettings) -> Path | None:
-    if settings.help_file is not None and settings.help_file.is_file():
-        return settings.help_file
-    fallback = (
-        Path(__file__).resolve().parent.parent
-        / "pattern_data"
-        / "unknown_help.html"
-    )
-    if fallback.is_file():
-        return fallback
-    return None
-
-
-def _load_help_html(settings: PatternSettings) -> str | None:
-    help_path = _resolve_help_file(settings)
-    if help_path is None:
-        return None
-    return help_path.read_text(encoding="utf-8")
+logger = logging.getLogger(__name__)
 
 
 def _record_key_for_column(
@@ -107,29 +86,6 @@ def _build_table_rows(
             row[col.name] = _get_record_value(rec, col.title, col.name, col.number)
         rows.append(row)
     return rows
-
-
-def _set_widget_error(widget: Any, error_msg: str | None) -> None:
-    if error_msg:
-        safe_msg = error_msg.replace('"', "'")
-        widget.props(f'error error-message="{safe_msg}"')
-    else:
-        widget.props(remove="error error-message")
-
-
-def _set_widget_hint(widget: Any, hint_msg: str | None) -> None:
-    if hint_msg:
-        safe_msg = hint_msg.replace('"', "'")
-        widget.props(f'hint="{safe_msg}"')
-    else:
-        widget.props(remove="hint")
-
-
-def _set_widget_bg_color(widget: Any, bg_color: str | None) -> None:
-    if bg_color:
-        widget.props(f'bg-color="{bg_color}"')
-    else:
-        widget.props(remove="bg-color")
 
 
 def register_editor_page(
@@ -191,6 +147,7 @@ def register_editor_page(
         field_errors: dict[str, str] = {}
         loaded_values: dict[str, str] = {}
         pending_validation_tasks: dict[str, asyncio.Task[None]] = {}
+        export_lock = asyncio.Lock()
         combos = settings.combos or {}
         exporter: RecordExporter = MARC21_EXPORTER
         columns = settings.gui.columns
@@ -419,14 +376,22 @@ def register_editor_page(
                 for r in records
             ]
 
-            csv_payload = serialize_records_csv_bytes(headers, export_rows)
-            xlsx_payload = serialize_records_xlsx_bytes(headers, export_rows)
-            asyncio.create_task(
-                storage.write_bytes(user, f"{safe_stem}.csv", csv_payload)
-            )
-            asyncio.create_task(
-                storage.write_bytes(user, f"{safe_stem}.xlsx", xlsx_payload)
-            )
+            async def _run_export() -> None:
+                async with export_lock:
+                    try:
+                        await save_dataset_dual_format(
+                            storage, user, safe_stem, headers, export_rows
+                        )
+                    except Exception as exc:
+                        logger.exception(
+                            "Failed to save workspace dataset '%s'", safe_stem
+                        )
+                        ui.notify(
+                            f"Failed to save '{safe_stem}' to workspace: {exc}",
+                            type="negative",
+                        )
+
+            asyncio.create_task(_run_export())
 
         def save_current_record(*, notify: bool = False) -> bool:
             nonlocal draft_record, working_record, current_idx, record_is_ignored
@@ -583,7 +548,7 @@ def register_editor_page(
                     working_record = None
                     _export_current_records()
                     delete_confirm_dialog.close()
-                    mark_mrk_stale()
+                    drawer.mark_mrk_stale()
                     load_record()
                     ui.notify(
                         f"Deleted record and appended to {deleted_filename}.",
@@ -634,7 +599,7 @@ def register_editor_page(
                     finally:
                         is_loading = False
                     clear_confirm_dialog.close()
-                    mark_mrk_stale()
+                    drawer.mark_mrk_stale()
                     refresh_table_view()
                     ui.notify("Cleared input fields.", type="info")
 
@@ -650,9 +615,8 @@ def register_editor_page(
             with ui.row().classes("w-full justify-end gap-2 mt-2"):
                 def open_mrk_from_report() -> None:
                     marc_report_dialog.close()
-                    set_drawer_mode("mrk")
-                    help_drawer.show()
-                    scroll_mrk_to_record(current_idx)
+                    drawer.open_mrk_view()
+                    drawer.scroll_mrk_to_record(current_idx)
 
                 ui.button("View .mrk", on_click=open_mrk_from_report).props("outline")
                 ui.button("Close", on_click=marc_report_dialog.close).props(
@@ -672,185 +636,13 @@ def register_editor_page(
             if is_current_record_new():
                 close_invalid_new_dialog.open()
 
-        help_side = _resolve_help_side(settings.gui.help_position)
-        help_html = _load_help_html(settings)
-        if help_side == "left":
-            help_drawer: ui.left_drawer | ui.right_drawer = (
-                ui.left_drawer(value=False, fixed=False)
-                .props("width=420")
-                .classes("bg-grey-1 border-r")
-            )
-        else:
-            help_drawer = (
-                ui.right_drawer(value=False, fixed=False)
-                .props("width=420")
-                .classes("bg-grey-1 border-l")
-            )
-
-        with help_drawer:
-            with ui.row().classes("w-full items-center justify-between px-3 pt-2"):
-                if settings.gui.enable_marc:
-                    drawer_mode: ui.toggle | None = ui.toggle(
-                        {"help": "Help", "mrk": "MARC (.mrk)"}, value="help"
-                    ).props("dense no-caps unelevated")
-                else:
-                    drawer_mode = None
-                    ui.label("Help").classes("text-subtitle1 text-weight-bold")
-                ui.button(icon="close", on_click=help_drawer.toggle).props(
-                    "flat dense round"
-                )
-
-            with ui.column().classes("w-full flex-1 gap-0") as help_pane:
-                if help_html is not None:
-                    help_frame = (
-                        ui.element("iframe")
-                        .props('id="ssc-pattern-help-frame"')
-                        .classes("w-full flex-1 border-0")
-                        .style("height: calc(100vh - 64px);")
-                    )
-                    help_frame._props["srcdoc"] = help_html
-                else:
-                    ui.label("No help file is available for this pattern.").classes(
-                        "text-body2 text-grey-7 p-3"
-                    )
-
-            with ui.column().classes("w-full flex-1 p-2 gap-1") as mrk_pane:
-                with ui.row().classes("w-full items-center justify-between gap-2"):
-                    mrk_filename_label = ui.label(
-                        "No .mrk file generated yet."
-                    ).classes("text-caption text-grey-7")
-                    mrk_view_toggle = ui.toggle(
-                        {"pretty": "Pretty", "raw": "Raw"}, value="pretty"
-                    ).props("dense no-caps unelevated")
-                mrk_stale_badge = (
-                    ui.badge("Out of date — click Save as MARC 21 to refresh", color="warning")
-                    .props("outline")
-                    .classes("self-start")
-                )
-                mrk_stale_badge.visible = False
-
-                mrk_pretty_frame = (
-                    ui.element("iframe")
-                    .props('id="ssc-mrk-pretty-frame"')
-                    .classes("w-full flex-1 border rounded bg-white")
-                    .style("height: calc(100vh - 132px);")
-                )
-                mrk_pretty_frame._props["srcdoc"] = exporter.render_preview_html("")
-
-                with (
-                    ui.scroll_area()
-                    .classes("w-full flex-1 border rounded bg-white p-2")
-                    .style("height: calc(100vh - 132px);")
-                ) as mrk_raw_scroll:
-                    mrk_raw_label = (
-                        ui.label("")
-                        .classes("text-xs text-grey-9")
-                        .style(
-                            "white-space: pre-wrap; "
-                            "font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;"
-                        )
-                    )
-                mrk_raw_scroll.visible = False
-            mrk_pane.visible = False
-
-            has_exported_marc = False
-
-            def mark_mrk_stale() -> None:
-                if has_exported_marc:
-                    mrk_stale_badge.visible = True
-
-            def set_mrk_view(view: str) -> None:
-                is_pretty = view == "pretty"
-                mrk_pretty_frame.visible = is_pretty
-                mrk_raw_scroll.visible = not is_pretty
-                if mrk_view_toggle.value != view:
-                    mrk_view_toggle.value = view
-                if is_pretty and help_drawer.value and mrk_pane.visible and draft_record is None:
-                    scroll_mrk_to_record(current_idx)
-
-            mrk_view_toggle.on_value_change(
-                lambda e: set_mrk_view(str(e.value or "pretty"))
-            )
-
-            def scroll_mrk_to_record(target_idx: int) -> None:
-                if not help_drawer.value or not mrk_pane.visible or not mrk_pretty_frame.visible:
-                    return
-                export_idx = marc_index_by_record_idx.get(target_idx)
-                target_id_js = (
-                    f'doc.getElementById("mrk-rec-{export_idx}")'
-                    if export_idx is not None
-                    else "null"
-                )
-                ui.run_javascript(f"""
-                    try {{
-                        const frame = document.getElementById("ssc-mrk-pretty-frame");
-                        const doc = frame && (frame.contentDocument || (frame.contentWindow && frame.contentWindow.document));
-                        if (doc) {{
-                            doc.querySelectorAll(".mrk-record-active").forEach((el) => {{
-                                el.classList.remove("mrk-record-active");
-                            }});
-                            const target = {target_id_js};
-                            if (target) {{
-                                target.classList.add("mrk-record-active");
-                                target.scrollIntoView({{ behavior: "smooth", block: "start" }});
-                            }}
-                        }}
-                    }} catch (_err) {{}}
-                """)
-
-            def set_drawer_mode(mode: str) -> None:
-                is_mrk = mode == "mrk"
-                help_pane.visible = not is_mrk
-                mrk_pane.visible = is_mrk
-                if drawer_mode is not None and drawer_mode.value != mode:
-                    drawer_mode.value = mode
-                if is_mrk and draft_record is None:
-                    scroll_mrk_to_record(current_idx)
-
-            if drawer_mode is not None:
-                drawer_mode.on_value_change(
-                    lambda e: set_drawer_mode(str(e.value or "help"))
-                )
-
-        last_focused_field: str | None = None
-
-        def scroll_help_to_field(field_name: str) -> None:
-            nonlocal last_focused_field
-            last_focused_field = field_name
-            if not help_drawer.value or help_html is None:
-                return
-            ui.run_javascript(f"""
-                try {{
-                    const frame = document.getElementById("ssc-pattern-help-frame");
-                    const doc = frame && (frame.contentDocument || (frame.contentWindow && frame.contentWindow.document));
-                    if (doc) {{
-                        doc.querySelectorAll(".active-help-heading").forEach((el) => {{
-                            el.classList.remove("active-help-heading");
-                        }});
-                        doc.querySelectorAll(".active-help-body").forEach((el) => {{
-                            el.classList.remove("active-help-body");
-                        }});
-                        const target = doc.getElementById({field_name!r});
-                        if (target) {{
-                            const heading = target.tagName === "H2" ? target : (target.closest("h2") || target);
-                            heading.classList.add("active-help-heading");
-                            let sibling = heading.nextElementSibling;
-                            while (sibling && sibling.tagName !== "H2") {{
-                                if (sibling.tagName !== "BR") {{
-                                    sibling.classList.add("active-help-body");
-                                }}
-                                sibling = sibling.nextElementSibling;
-                            }}
-                            heading.scrollIntoView({{ behavior: "smooth", block: "start" }});
-                        }}
-                    }}
-                }} catch (_err) {{}}
-            """)
-
-        def toggle_help_drawer() -> None:
-            help_drawer.toggle()
-            if help_drawer.value and last_focused_field is not None:
-                scroll_help_to_field(last_focused_field)
+        drawer = HelpMrkDrawer(
+            settings,
+            exporter,
+            get_current_idx=lambda: current_idx,
+            is_draft=lambda: draft_record is not None,
+            get_marc_index_map=lambda: marc_index_by_record_idx,
+        )
 
         distinct_start_rows = sorted({col.start_row for col in columns})
         compact_row_map = {row: idx for idx, row in enumerate(distinct_start_rows)}
@@ -933,186 +725,8 @@ def register_editor_page(
                         "Table View", icon="table_rows", on_click=toggle_table_view
                     ).props("outline dense")
                     ui.button(
-                        "Help", icon="help_outline", on_click=toggle_help_drawer
+                        "Help", icon="help_outline", on_click=drawer.toggle_help_drawer
                     ).props("outline dense")
-
-            def _open_donor_note_dialog(target_widget: Any) -> None:
-                sublib_widget = widgets.get("sublib")
-                initial_sublib = (
-                    ""
-                    if sublib_widget is None or sublib_widget.value is None
-                    else str(sublib_widget.value).strip()
-                )
-                today_iso = date.today().strftime("%Y-%m-%d")
-
-                with ui.dialog() as dlg, ui.card().classes("w-[420px] max-w-full"):
-                    ui.label("Insert Donor Note").classes("text-subtitle1 text-weight-bold")
-                    sublib_input = (
-                        ui.input(label="Sublibrary (optional)", value=initial_sublib)
-                        .props("dense outlined clearable")
-                        .classes("w-full")
-                    )
-                    donor_input = (
-                        ui.input(label="Donor name", placeholder="anonymous")
-                        .props("dense outlined autofocus")
-                        .classes("w-full")
-                    )
-                    with (
-                        ui.input(label="Date", value=today_iso)
-                        .props("dense outlined")
-                        .classes("w-full") as date_input
-                    ):
-                        with date_input.add_slot("append"):
-                            with ui.icon("event").classes("cursor-pointer"):
-                                with ui.menu() as date_menu:
-                                    ui.date().bind_value(date_input).on(
-                                        "update:model-value",
-                                        lambda _e: date_menu.close(),
-                                    )
-
-                    preview_label = ui.label().classes("text-caption text-grey-7")
-
-                    def _update_preview(_e: Any = None) -> None:
-                        preview_label.set_text(
-                            "Output: "
-                            + format_donor_note(
-                                str(sublib_input.value or ""),
-                                str(donor_input.value or ""),
-                                str(date_input.value or ""),
-                            )
-                        )
-
-                    _update_preview()
-                    sublib_input.on_value_change(_update_preview)
-                    donor_input.on_value_change(_update_preview)
-                    date_input.on_value_change(_update_preview)
-
-                    def _confirm() -> None:
-                        note = format_donor_note(
-                            str(sublib_input.value or ""),
-                            str(donor_input.value or ""),
-                            str(date_input.value or ""),
-                        )
-                        current_val = (
-                            ""
-                            if target_widget.value is None
-                            else str(target_widget.value)
-                        )
-                        target_widget.set_value(append_snippet(current_val, note))
-                        dlg.close()
-
-                    with ui.row().classes("w-full justify-end gap-2 mt-2"):
-                        ui.button("Cancel", on_click=dlg.close).props("flat")
-                        ui.button("Insert", on_click=_confirm).props("color=primary")
-
-                dlg.open()
-
-            def _attach_field_trait_icons(
-                *,
-                col_name: str,
-                widget: Any,
-                hint_specs: list[HintSpec],
-                snippet_specs: list[SnippetSpec],
-            ) -> None:
-                with widget.add_slot("append"):
-                    with ui.row().classes("items-center gap-0.5 no-wrap"):
-                        for spec in hint_specs:
-                            btn = (
-                                ui.button(icon=spec.icon)
-                                .props("flat dense round size=xs")
-                                .classes("text-grey-6 hover:text-primary")
-                            )
-                            btn.tooltip(spec.tooltip)
-
-                            if spec.mode == "toggle_prefix":
-                                def _update_visual(
-                                    val: str,
-                                    b: ui.button = btn,
-                                    marker: str = spec.text,
-                                ) -> None:
-                                    if has_prefix_marker(val, marker):
-                                        b.classes(add="text-primary", remove="text-grey-6")
-                                    else:
-                                        b.classes(add="text-grey-6", remove="text-primary")
-
-                                hint_toggle_updaters.setdefault(col_name, []).append(
-                                    _update_visual
-                                )
-
-                                def _on_toggle(
-                                    _e: Any,
-                                    w: Any = widget,
-                                    marker: str = spec.text,
-                                    upd: Callable[[str], None] = _update_visual,
-                                ) -> None:
-                                    cur = "" if w.value is None else str(w.value)
-                                    new_val, _ = toggle_prefix_marker(cur, marker)
-                                    w.set_value(new_val)
-                                    upd(new_val)
-
-                                btn.on_click(_on_toggle)
-                            else:
-                                btn.on("mousedown.prevent", lambda: None)
-
-                                async def _on_insert_cursor(
-                                    _e: Any,
-                                    w: Any = widget,
-                                    insertion: str = spec.text,
-                                ) -> None:
-                                    start: int | None = None
-                                    end: int | None = None
-                                    try:
-                                        sel = await ui.run_javascript(
-                                            f"""
-                                            (() => {{
-                                                const root = document.getElementById({w.html_id!r});
-                                                const inp = root ? root.querySelector('input, textarea') : null;
-                                                if (!inp) return null;
-                                                return [inp.selectionStart, inp.selectionEnd];
-                                            }})()
-                                            """,
-                                            timeout=1.0,
-                                        )
-                                        if isinstance(sel, list) and len(sel) == 2:
-                                            start = int(sel[0]) if sel[0] is not None else None
-                                            end = int(sel[1]) if sel[1] is not None else None
-                                    except Exception:
-                                        start, end = None, None
-
-                                    cur = "" if w.value is None else str(w.value)
-                                    new_val, new_pos = insert_at_cursor(
-                                        cur, insertion, start, end
-                                    )
-                                    w.set_value(new_val)
-                                    try:
-                                        await ui.run_javascript(
-                                            f"""
-                                            (() => {{
-                                                const root = document.getElementById({w.html_id!r});
-                                                const inp = root ? root.querySelector('input, textarea') : null;
-                                                if (!inp) return;
-                                                inp.focus();
-                                                inp.setSelectionRange({new_pos}, {new_pos});
-                                            }})()
-                                            """,
-                                            timeout=1.0,
-                                        )
-                                    except Exception:
-                                        pass
-
-                                btn.on_click(_on_insert_cursor)
-
-                        for s_spec in snippet_specs:
-                            s_btn = (
-                                ui.button(icon=s_spec.icon)
-                                .props("flat dense round size=xs")
-                                .classes("text-grey-6 hover:text-primary")
-                            )
-                            s_btn.tooltip(s_spec.tooltip)
-                            if s_spec.handler == "donor_note":
-                                s_btn.on_click(
-                                    lambda _e, w=widget: _open_donor_note_dialog(w)
-                                )
 
             grid_style = (
                 "display: grid; "
@@ -1168,11 +782,13 @@ def register_editor_page(
                                 if t in SNIPPET_SPECS
                             ]
                             if hint_specs or snippet_specs:
-                                _attach_field_trait_icons(
+                                attach_field_trait_icons(
                                     col_name=col.name,
                                     widget=widget,
                                     hint_specs=hint_specs,
                                     snippet_specs=snippet_specs,
+                                    widgets=widgets,
+                                    hint_toggle_updaters=hint_toggle_updaters,
                                 )
 
             def load_record() -> None:
@@ -1283,7 +899,7 @@ def register_editor_page(
                     is_loading = False
                     refresh_table_view()
                 if draft_record is None and records:
-                    scroll_mrk_to_record(current_idx)
+                    drawer.scroll_mrk_to_record(current_idx)
 
             async def _debounced_validate_field(
                 col_name: str, col_title: str, col_index: int
@@ -1311,7 +927,7 @@ def register_editor_page(
                 update_field_bg(col_name, text)
                 for upd in hint_toggle_updaters.get(col_name, ()):
                     upd(text)
-                mark_mrk_stale()
+                drawer.mark_mrk_stale()
 
                 if col_name in children_by_parent:
                     for child_col in children_by_parent[col_name]:
@@ -1359,7 +975,7 @@ def register_editor_page(
                 )
                 widgets[col.name].on(
                     "focus",
-                    lambda _e, n=col.name: scroll_help_to_field(n),
+                    lambda _e, n=col.name: drawer.scroll_help_to_field(n),
                 )
 
             def go_to(target_idx: int) -> None:
@@ -1397,7 +1013,6 @@ def register_editor_page(
                 load_record()
 
             async def on_save_as_marc21() -> None:
-                nonlocal has_exported_marc
                 if not save_current_record(notify=False):
                     return
                 if not records:
@@ -1432,6 +1047,7 @@ def register_editor_page(
                             user=user,
                         )
                     except Exception as exc:
+                        logger.exception("Failed to save MARC 21 files")
                         ui.notify(f"Failed to save MARC 21 files: {exc}", type="negative")
                         return
                     export_paths = list(export_result.primary_files.values())
@@ -1447,12 +1063,7 @@ def register_editor_page(
 
                 marc_index_by_record_idx.clear()
                 marc_index_by_record_idx.update(new_marc_index_by_record_idx)
-                has_exported_marc = True
-                mrk_stale_badge.visible = False
-                mrk_filename_label.set_text(mrk_filename)
-                mrk_raw_label.set_text(mrk_text)
-                mrk_pretty_frame._props["srcdoc"] = exporter.render_preview_html(mrk_text)
-                mrk_pretty_frame.update()
+                drawer.update_mrk_output(mrk_filename, mrk_text, exporter)
                 if view_marc_btn is not None:
                     view_marc_btn.visible = True
 
@@ -1472,18 +1083,16 @@ def register_editor_page(
                             ui.label(f"• {msg}").classes("text-body2 text-orange-9")
                     marc_report_dialog.open()
                 else:
-                    set_drawer_mode("mrk")
-                    help_drawer.show()
-                    scroll_mrk_to_record(current_idx)
+                    drawer.open_mrk_view()
+                    drawer.scroll_mrk_to_record(current_idx)
                     ui.notify(
                         f"Saved {', '.join(created)} to workspace{excluded_note} (no warnings).",
                         type="positive",
                     )
 
             def on_view_as_marc() -> None:
-                set_drawer_mode("mrk")
-                help_drawer.show()
-                scroll_mrk_to_record(current_idx)
+                drawer.open_mrk_view()
+                drawer.scroll_mrk_to_record(current_idx)
 
             def on_edit_ui() -> None:
                 if not save_current_record(notify=False):

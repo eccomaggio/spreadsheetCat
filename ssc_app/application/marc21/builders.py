@@ -760,6 +760,17 @@ FIELD_BUILDERS: tuple[tuple[int, Callable[[Record], Result]], ...] = (
 )
 
 
+def _lookup_mandatory(
+    mandatory_marc_fields: Mapping[str, bool] | Mapping[int, bool] | Mapping[str | int, bool],
+    field_num: int,
+) -> bool:
+    tag_key = f"{field_num:03d}"
+    for key, val in mandatory_marc_fields.items():
+        if key == tag_key or key == field_num:
+            return bool(val)
+    return False
+
+
 def apply_marc_logic(
     record: Record,
     mandatory_marc_fields: Mapping[str, bool] | Mapping[int, bool] | Mapping[str | int, bool],
@@ -767,12 +778,7 @@ def apply_marc_logic(
 ) -> PyRecord:
     pymarc_record = PyRecord()
     for field_num, builder in FIELD_BUILDERS:
-        tag_key = f"{field_num:03d}"
-        is_mandatory = bool(
-            mandatory_marc_fields.get(tag_key)  # type: ignore[arg-type]
-            if tag_key in mandatory_marc_fields
-            else mandatory_marc_fields.get(field_num, False)  # type: ignore[arg-type]
-        )
+        is_mandatory = _lookup_mandatory(mandatory_marc_fields, field_num)
         if field_num == 876:
             build_output = build_876(record, warnings=warnings)
         elif field_num == 246:

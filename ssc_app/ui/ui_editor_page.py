@@ -8,9 +8,9 @@ from typing import Any, Literal
 from nicegui import ui
 from nicegui.events import GenericEventArguments
 
+from ssc_app.application.marc21 import MARC21_EXPORTER
 from ssc_app.domain.models import (
     FLAG_TRAITS,
-    MARC_INPUT_FIELDS,
     VALIDATION_KINDS,
     AllPatterns,
     Columns,
@@ -221,7 +221,7 @@ def build_pattern_settings_from_drafts(
         clean_marc = item.marc_field.strip()
         if enable_marc and clean_marc != "ignore":
             target_marc = clean_marc or clean_name
-            if target_marc not in MARC_INPUT_FIELDS:
+            if target_marc not in MARC21_EXPORTER.target_fields:
                 raise ValueError(
                     f"Column {clean_name!r} maps to unknown MARC field {target_marc!r}. "
                     "Set a valid MARC mapping or 'ignore'."
@@ -650,31 +650,6 @@ _UI_EDITOR_HEAD_HTML = """
     gripActions.style.gap = "4px";
 
     if (!isHolding) {
-      const editBtn = document.createElement("button");
-      editBtn.type = "button";
-      editBtn.className = "ssc-hold-btn";
-      editBtn.textContent = "⚙";
-      editBtn.title = "Edit traits & MARC mapping";
-      editBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
-      editBtn.addEventListener("mousedown", (e) => e.stopPropagation());
-      editBtn.addEventListener("click", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        if (typeof emitEvent === "function") {
-          emitEvent("ssc_edit_field", { index: idx, items: state.items });
-        } else {
-          const host = document.getElementById("ssc-ui-editor-host");
-          if (host) {
-            host.dispatchEvent(
-              new CustomEvent("editfield", {
-                detail: { index: idx, items: state.items },
-              })
-            );
-          }
-        }
-      });
-      gripActions.appendChild(editBtn);
-
       const holdBtn = document.createElement("button");
       holdBtn.type = "button";
       holdBtn.className = "ssc-hold-btn";
@@ -778,13 +753,48 @@ _UI_EDITOR_HEAD_HTML = """
     } else if (marcField) {
       parts.push(`MARC: ${marcField}`);
     }
+    const metaRow = document.createElement("div");
+    metaRow.style.display = "flex";
+    metaRow.style.alignItems = "center";
+    metaRow.style.gap = "4px";
+    metaRow.style.minWidth = "0";
+
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "ssc-hold-btn";
+    editBtn.textContent = "✎";
+    editBtn.title = "Edit traits & MARC mapping";
+    editBtn.style.flexShrink = "0";
+    editBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
+    editBtn.addEventListener("mousedown", (e) => e.stopPropagation());
+    editBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (typeof emitEvent === "function") {
+        emitEvent("ssc_edit_field", { index: idx, items: state.items });
+      } else {
+        const host = document.getElementById("ssc-ui-editor-host");
+        if (host) {
+          host.dispatchEvent(
+            new CustomEvent("editfield", {
+              detail: { index: idx, items: state.items },
+            })
+          );
+        }
+      }
+    });
+    metaRow.appendChild(editBtn);
+
     if (parts.length) {
       const meta = document.createElement("div");
       meta.className = marcInvalid ? "ssc-card-meta ssc-card-meta-warn" : "ssc-card-meta";
+      meta.style.flex = "1 1 auto";
+      meta.style.minWidth = "0";
       meta.textContent = parts.join(" | ");
       meta.title = parts.join(" | ");
-      card.appendChild(meta);
+      metaRow.appendChild(meta);
     }
+    card.appendChild(metaRow);
 
     if (!isHolding) {
       const handle = document.createElement("div");
@@ -1245,7 +1255,7 @@ def register_ui_editor_page(
                 "cols": grid_cols,
                 "maxRows": MAX_GRID_ROWS,
                 "enableMarc": enable_marc,
-                "validMarcFields": sorted(MARC_INPUT_FIELDS),
+                "validMarcFields": sorted(MARC21_EXPORTER.target_fields),
                 "items": [
                     {
                         "number": c.number,
@@ -1523,8 +1533,13 @@ def register_ui_editor_page(
             inspector_idx: int | None = None
             inspector_extra_traits: list[str] = []
 
-            with ui.dialog() as field_inspector_dialog, ui.card().classes("w-[520px] max-w-full"):
+            with ui.dialog() as field_inspector_dialog, ui.card().classes("w-[540px] max-w-full"):
                 inspector_heading = ui.label("Field Settings").classes("text-h6")
+                with ui.row().classes(
+                    "w-full items-center gap-1.5 flex-wrap px-2 py-1.5 rounded bg-grey-1 border"
+                ):
+                    ui.label("Active:").classes("text-caption text-weight-bold text-grey-8")
+                    active_traits_row = ui.row().classes("items-center gap-1 flex-wrap")
                 with ui.column().classes("w-full gap-2"):
                     ui.label("Traits").classes("text-subtitle2 text-weight-bold")
                     with ui.row().classes("w-full gap-3 flex-wrap"):
@@ -1591,21 +1606,131 @@ def register_ui_editor_page(
                             label="Field snippets (snippet_...)",
                         ).props("dense outlined use-chips options-dense").classes("flex-1")
 
-                    ui.separator()
-                    ui.label("MARC Mapping (Optional)").classes(
-                        "text-subtitle2 text-weight-bold"
+                    with ui.column().classes("w-full gap-2") as marc_mapping_section:
+                        ui.separator()
+                        ui.label("MARC Mapping (Optional)").classes(
+                            "text-subtitle2 text-weight-bold"
+                        )
+                        marc_options: dict[str, str] = {
+                            "": "(same as column name)",
+                            "ignore": "ignore (exclude from MARC)",
+                        }
+                        for mf in sorted(MARC21_EXPORTER.target_fields):
+                            marc_options[mf] = mf
+                        tr_marc_field = ui.select(
+                            options=marc_options,
+                            value="",
+                            label="MARC field",
+                        ).props("dense outlined options-dense").classes("w-full")
+
+                def _style_checkbox(cb: ui.checkbox, active: bool) -> None:
+                    if active:
+                        cb.classes(
+                            add="text-primary text-weight-bold bg-blue-1 rounded px-2 py-0.5 border border-blue-3",
+                            remove="text-grey-7",
+                        )
+                    else:
+                        cb.classes(
+                            add="text-grey-7 px-2 py-0.5",
+                            remove="text-primary text-weight-bold bg-blue-1 rounded border border-blue-3",
+                        )
+
+                def _style_field_control(ctrl: Any, active: bool) -> None:
+                    if active:
+                        ctrl.props('bg-color="blue-1" label-color="primary"')
+                    else:
+                        ctrl.props(remove="bg-color label-color")
+
+                def _refresh_inspector_highlights(_e: Any = None) -> None:
+                    active_list: list[str] = []
+                    for spec in FLAG_TRAITS:
+                        cb = flag_checkboxes[spec.key]
+                        is_on = bool(cb.value)
+                        _style_checkbox(cb, is_on)
+                        if is_on:
+                            active_list.append(spec.key)
+
+                    vkind_val = str(tr_val_kind.value or "")
+                    _style_field_control(tr_val_kind, bool(vkind_val))
+                    if vkind_val:
+                        active_list.append(vkind_val)
+
+                    multi_on = bool(tr_multi.value)
+                    _style_checkbox(tr_multi, multi_on)
+                    if multi_on:
+                        active_list.append("multi")
+
+                    unsure_on = bool(tr_unsure.value)
+                    _style_checkbox(tr_unsure, unsure_on)
+                    if unsure_on:
+                        active_list.append("unsure")
+
+                    dmode_val = str(tr_diag_mode.value or "")
+                    dtext_val = str(tr_diag_text.value or "").strip()
+                    _style_field_control(tr_diag_mode, bool(dmode_val))
+                    _style_field_control(
+                        tr_diag_text, dmode_val == "contains" and bool(dtext_val)
                     )
-                    marc_options: dict[str, str] = {
-                        "": "(same as column name)",
-                        "ignore": "ignore (exclude from MARC)",
-                    }
-                    for mf in sorted(MARC_INPUT_FIELDS):
-                        marc_options[mf] = mf
-                    tr_marc_field = ui.select(
-                        options=marc_options,
-                        value="",
-                        label="MARC field",
-                    ).props("dense outlined options-dense").classes("w-full")
+                    if dmode_val == "exact":
+                        active_list.append("diagnostic")
+                    elif dmode_val == "contains" and dtext_val:
+                        active_list.append(f"diagnostic_{dtext_val.replace(' ', '_')}")
+
+                    ftext_val = str(tr_fill.value or "").strip()
+                    _style_field_control(tr_fill, bool(ftext_val))
+                    if ftext_val:
+                        active_list.append(f"fill_{ftext_val.replace(' ', '_')}")
+
+                    pcol_val = str(tr_parent.value or "").strip()
+                    _style_field_control(tr_parent, bool(pcol_val))
+                    if tr_parent.visible and pcol_val:
+                        active_list.append(f"parent_{pcol_val}")
+
+                    fns_val = list(tr_fns.value or [])
+                    fn_arg_val = str(tr_fn_arg.value or "").strip()
+                    _style_field_control(tr_fns, bool(fns_val))
+                    _style_field_control(tr_fn_arg, bool(fns_val) and bool(fn_arg_val))
+                    for fn_name in fns_val:
+                        active_list.append(
+                            f"fn_{fn_name}:{fn_arg_val}" if fn_arg_val else f"fn_{fn_name}"
+                        )
+
+                    hints_val = list(tr_hints.value or [])
+                    _style_field_control(tr_hints, bool(hints_val))
+                    if tr_hints.visible:
+                        active_list.extend(str(h) for h in hints_val)
+
+                    snippets_val = list(tr_snippets.value or [])
+                    _style_field_control(tr_snippets, bool(snippets_val))
+                    if tr_snippets.visible:
+                        active_list.extend(str(s) for s in snippets_val)
+
+                    active_list.extend(inspector_extra_traits)
+
+                    active_traits_row.clear()
+                    with active_traits_row:
+                        if active_list:
+                            for t in active_list:
+                                ui.badge(t, color="primary").props("dense")
+                        else:
+                            ui.label("None").classes("text-caption text-grey-6")
+
+                for _cb in flag_checkboxes.values():
+                    _cb.on_value_change(_refresh_inspector_highlights)
+                for _ctrl in (
+                    tr_val_kind,
+                    tr_multi,
+                    tr_unsure,
+                    tr_diag_mode,
+                    tr_diag_text,
+                    tr_fill,
+                    tr_parent,
+                    tr_fns,
+                    tr_fn_arg,
+                    tr_hints,
+                    tr_snippets,
+                ):
+                    _ctrl.on_value_change(_refresh_inspector_highlights)
 
                 with ui.row().classes("w-full justify-end gap-2 mt-2"):
                     ui.button("Cancel", on_click=field_inspector_dialog.close).props(
@@ -1660,7 +1785,8 @@ def register_ui_editor_page(
 
                         new_traits.extend(inspector_extra_traits)
                         col.traits = tuple(new_traits)
-                        col.marc_field = str(tr_marc_field.value or "")
+                        if enable_marc:
+                            col.marc_field = str(tr_marc_field.value or "")
                         field_inspector_dialog.close()
                         sync_js_state()
 
@@ -1777,9 +1903,11 @@ def register_ui_editor_page(
                         + unknown_snippet_traits
                     )
 
+                    marc_mapping_section.visible = enable_marc
                     tr_marc_field.set_value(
                         col.marc_field if col.marc_field in marc_options else ""
                     )
+                    _refresh_inspector_highlights()
                     field_inspector_dialog.open()
                 except Exception as exc:
                     ui.notify(f"Could not open field settings: {exc}", type="negative")

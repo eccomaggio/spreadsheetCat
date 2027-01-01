@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import Sequence
 from io import BytesIO
+import logging
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -10,6 +11,7 @@ from nicegui import app, ui
 from nicegui.events import MultiUploadEventArguments
 
 from ssc_app.application.marc21 import format_mrk_as_html
+from ssc_app.application.workspace import save_dataset_dual_format, unique_workspace_stem
 from ssc_app.domain.models import (
     AllPatterns,
     FileRecord,
@@ -21,27 +23,11 @@ from ssc_app.domain.models import (
 from ssc_app.io.spreadsheet_loader import (
     detect_matching_pattern_names,
     load_spreadsheet_rows,
-    serialize_records_csv_bytes,
-    serialize_records_xlsx_bytes,
 )
 from ssc_app.ports.auth import UserProvider
 from ssc_app.ports.storage import StorageBackend
 
-
-def _unique_workspace_stem(desired_name: str, existing_names: set[str]) -> str:
-    base_stem = Path(desired_name).stem or "uploaded"
-    if (
-        f"{base_stem}.csv" not in existing_names
-        and f"{base_stem}.xlsx" not in existing_names
-    ):
-        return base_stem
-    idx = 2
-    while (
-        f"{base_stem}_{idx}.csv" in existing_names
-        or f"{base_stem}_{idx}.xlsx" in existing_names
-    ):
-        idx += 1
-    return f"{base_stem}_{idx}"
+logger = logging.getLogger(__name__)
 
 
 _EDITABLE_SPREADSHEET_EXTS = {".csv", ".tsv", ".txt", ".xlsx", ".xls", ".xlsm"}
@@ -227,6 +213,7 @@ def register_home_page(
                             await storage.delete_file(user, target)
                             deleted_count += 1
                         except Exception as exc:
+                            logger.exception("Could not delete '%s'", target)
                             ui.notify(
                                 f"Could not delete '{target}': {exc}", type="negative"
                             )
@@ -257,15 +244,13 @@ def register_home_page(
                     ui.notify(f"Could not read '{raw_name}': {exc}", type="negative")
                     continue
 
-                stem = _unique_workspace_stem(raw_name, existing_names)
-                csv_name = f"{stem}.csv"
-                xlsx_name = f"{stem}.xlsx"
+                stem = unique_workspace_stem(raw_name, existing_names)
                 try:
-                    csv_bytes = serialize_records_csv_bytes(headers, rows)
-                    xlsx_bytes = serialize_records_xlsx_bytes(headers, rows)
-                    await storage.write_bytes(user, csv_name, csv_bytes)
-                    await storage.write_bytes(user, xlsx_name, xlsx_bytes)
+                    csv_name, xlsx_name = await save_dataset_dual_format(
+                        storage, user, stem, headers, rows
+                    )
                 except Exception as exc:
+                    logger.exception("Could not save '%s' to workspace", stem)
                     ui.notify(
                         f"Could not save '{stem}.csv/.xlsx' to workspace: {exc}",
                         type="negative",

@@ -14,15 +14,12 @@ from ssc_app.application.batch_edit import (
     detect_matching_pattern,
     validate_batch_records,
 )
+from ssc_app.application.workspace import save_dataset_dual_format
 from ssc_app.domain.models import (
     AllPatterns,
     PatternSettings,
     SessionConfig,
     load_user_patterns,
-)
-from ssc_app.io.spreadsheet_loader import (
-    serialize_records_csv_bytes,
-    serialize_records_xlsx_bytes,
 )
 from ssc_app.ports.auth import UserProvider
 from ssc_app.ports.storage import StorageBackend
@@ -384,12 +381,12 @@ def register_batch_edit_page(
                     "w-24 bg-white ssc-compact-param"
                 )
             if spec.requires_add_column:
-                ui.select(
-                    options=["before", "after"],
+                ui.toggle(
+                    {"before": "Before", "after": "After"},
                     value=ctx.column_position,
                     on_change=lambda e: on_change("column_position", e.value or "after"),
-                ).props(f"dense outlined options-dense {stop_drag_prop}").classes(
-                    "w-20 bg-white ssc-compact-param"
+                ).props(f"dense no-caps unelevated size=sm {stop_drag_prop}").classes(
+                    "bg-white border rounded"
                 )
                 ui.input(
                     placeholder="New column name",
@@ -405,12 +402,12 @@ def register_batch_edit_page(
                     if ctx.target_column_name in move_targets
                     else None
                 )
-                ui.select(
-                    options=["before", "after"],
+                ui.toggle(
+                    {"before": "Before", "after": "After"},
                     value=ctx.column_position,
                     on_change=lambda e: on_change("column_position", e.value or "after"),
-                ).props(f"dense outlined options-dense {stop_drag_prop}").classes(
-                    "w-20 bg-white ssc-compact-param"
+                ).props(f"dense no-caps unelevated size=sm {stop_drag_prop}").classes(
+                    "bg-white border rounded"
                 )
                 ui.select(
                     options=move_targets,
@@ -587,12 +584,11 @@ def register_batch_edit_page(
 
         async def on_overwrite_save() -> None:
             safe_stem = get_workspace_stem()
-            csv_payload = serialize_records_csv_bytes(headers, working_rows)
-            xlsx_payload = serialize_records_xlsx_bytes(headers, working_rows)
-            await storage.write_bytes(user, f"{safe_stem}.csv", csv_payload)
-            await storage.write_bytes(user, f"{safe_stem}.xlsx", xlsx_payload)
+            csv_name, xlsx_name = await save_dataset_dual_format(
+                storage, user, safe_stem, headers, working_rows
+            )
             ui.notify(
-                f"Overwrote '{safe_stem}.csv' and '{safe_stem}.xlsx' in workspace.",
+                f"Overwrote '{csv_name}' and '{xlsx_name}' in workspace.",
                 type="positive",
             )
 
@@ -614,13 +610,12 @@ def register_batch_edit_page(
                     if not safe_name:
                         ui.notify("Enter a valid name for the copy.", type="warning")
                         return
-                    csv_payload = serialize_records_csv_bytes(headers, working_rows)
-                    xlsx_payload = serialize_records_xlsx_bytes(headers, working_rows)
-                    await storage.write_bytes(user, f"{safe_name}.csv", csv_payload)
-                    await storage.write_bytes(user, f"{safe_name}.xlsx", xlsx_payload)
+                    csv_name, xlsx_name = await save_dataset_dual_format(
+                        storage, user, safe_name, headers, working_rows
+                    )
                     copy_dialog.close()
                     ui.notify(
-                        f"Saved copy '{safe_name}.csv' and '{safe_name}.xlsx' to workspace.",
+                        f"Saved copy '{csv_name}' and '{xlsx_name}' to workspace.",
                         type="positive",
                     )
 
