@@ -149,7 +149,9 @@ class TraitSpec:
     kind: TraitKind
     label: str
     description: str = ""
-    ui_group: Literal["flag", "validation", "diagnostic", "auto_fill", "combo", "function"] = "flag"
+    ui_group: Literal[
+        "flag", "validation", "diagnostic", "auto_fill", "combo", "function", "hint", "snippet"
+    ] = "flag"
     implemented: bool = True
 
 
@@ -210,6 +212,20 @@ PREFIX_TRAITS: tuple[TraitSpec, ...] = (
         "Special functions (fn_...)",
         "Special field functions triggered on validation/save.",
         ui_group="function",
+    ),
+    TraitSpec(
+        "hint_",
+        "prefix",
+        "Field hints (hint_...)",
+        "Inline editor button that inserts or toggles MARC hint markers.",
+        ui_group="hint",
+    ),
+    TraitSpec(
+        "snippet_",
+        "prefix",
+        "Field snippets (snippet_...)",
+        "Inline editor button that opens a snippet builder dialog.",
+        ui_group="snippet",
     ),
 )
 

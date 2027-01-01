@@ -31,23 +31,19 @@
       <li>the barcode</li>
     </ul>
   <p>These mandatory fields are marked with an * in their title on the form.</p>
-  <p>Records must also be complete to be locked.</p>
 
   <h4>More help</h4>
   <p>There is detailed help below about each of the input fields. You can either scroll down or <b>click on a title</b> in the form: that will automatically bring the help topic into view.</p>
-
-  <h4>Locking / Editing</h4>
-  <p>By default, complete records are locked for safety. Toggle the <code>unlock</code> button if you want to edit them further.</p>
 
   <h4>Coloured backgrounds</h4>
   <p>A beige background means that an existing field has been changed.</p>
   <p>A pale green background means that a required field is empty.</p>
 
   <h4>Backups</h4>
-  <p>Changes are saved as you go as both a .csv and an Excel file in the folder <code>output</code>.</p>
+  <p>Changes are saved as you go as both a .csv and an Excel file in your workspace.</p>
 
   <h4>Deleting records</h4>
-  <p>If you <code>Clear</code> a record and then <code>Save</code> it, it will be deleted.</p>
+  <p>Use the delete button. Beware: at the moment, there is no way to recover deleted records.</p>
 
   <h4>Item policy</h4>
   <p>See <a href="#hol_notes">HOL Notes</a></p>
@@ -74,6 +70,7 @@
   <h2 id="parallel_title">Parallel title</h2>
   <p><i>(For dual language items only)</i></p>
   <p>Transcribe the parallel subtitle, omitting any initial article. Begin with a <b>lower-case</b> letter unless the first word of the parallel subtitle requires a capital letter (as for Subtitle). See "Title" for alternate parallel subtitles.</p>
+  <p>If the item is monolingual, this field will be interpreted as an alternative title in the marc records.</p>
 
   <h2 id="tr_title">Transliteration<span id="tr_subtitle"></span><span id="tr_parallel_title"></span><span id="tr_parallel_subtitle"></span></h2>
   <p>Only for all languages with non-Latin scripts. Make sure you follow the relevant Library of Congress transcription guidelines for each language.</p>
@@ -103,21 +100,33 @@
   <h2 id="pub_year">Date of publication</h2>
   <p>Enter the year of publication ONLY from the resource.
   <p>Do not record day/month.</p>
-  <p>Add a question mark for conjectured dates [i.e. <code>2015?</code>]</p>
+  <p>Add a question mark for conjectured dates: e.g. <code>2015?</code></p>
+  <h3>Exclude</h3>
+  <p>Do not add <code>[ ... ]</code>, or <code>approximately</code>. They will be added automatically in the marc files.</p>
 
   <h2 id="copyright">Copyright date</h2>
-  <p>If the resource has a copyright date, input the date (without the © symbol: this will be inserted automatically). </p>
+  <p>If the resource has a copyright date, input the date</p>
+  <h3>Exclude</h3>
+  <p>The © symbol: this will be inserted automatically. </p>
 
   <h2 id="extent">Pagination</h2>
-  <p>Enter the number of pages, e.g. vii, 504. Do not add the words <code>pages </code>, <code>pp.</code>, etc.</p>
+  <p>Enter the number of pages, e.g. vii, 504. </p>
   <p>If the number of pages is not given explicitly, add a question mark after your guesstimation / count, i.e. <code>175?</code>.</p>
   <p>Do not record illustrations, maps etc.</p>
+  <h3>Exclude</h3>
+  <p>Do not add the words <code>pages</code>, <code>pp.</code>, <code>[ ... ]</code>, or <code>approximately</code>. They will be added automatically in the marc files.</p>
 
   <h2 id="size">Size</h2>
-  <p>Measure height of book and round up to nearest centimetre but do not include <code>cm</code>, <code>cms</code>, <code>centimeters</code>, etc., as this will be added automatically] i.e, 22 cm</p>
+  <p>Measure height of book and round up to nearest centimetre </p>
+  <h3>Exclude</h3>
+  <p><code>cm</code>, <code>cms</code>, <code>centimeters</code>, etc., as this will be added automatically] i.e, 22 cm</p>
 
   <h2 id="is_illustrated">Illustrations</h2>
-  <p>Select <code>None</code> if there are no illustrations and <code>Partial</code> if there are illustrations, even quite extensive, but the text could in principle stand alone without them.Choose <code>Full</code> if the text would lose its meaning without the illustrations, as is the case with many auction catalogues.</p>
+  <ul>
+      <li><code>None</code> if there are no illustrations </li>
+      <li><code>Partial</code> if there are illustrations, even quite extensive, but the text could in principle stand alone without them.</li>
+      <li><code>Full</code> if the text would lose its meaning without the illustrations, as is the case with many auction catalogues.</li>
+  </ul>
 
   <h2 id="series_title">Series title</h2>
   <p>Transcribe from the resource.</p>

@@ -23,7 +23,7 @@ pattern:
       - [1, 2, 0, 0, combo, sublib, Library, [fill_ARTBL]]
       - [1, 2, 0, 2, line, langs, language of resource, [req]]
       - [1, 2, 0, 4, line, isbn, ISBN, [isbn]]
-      - [2, 3, 1, 0, text, title, Title, [req]]
+      - [2, 3, 1, 0, text, title, Title, [req, hint_correction]]
       - [2, 3, 1, 3, text, tr_title, Title transliteration, []]
       - [2, 3, 3, 0, text, subtitle, Subtitle, []]
       - [2, 3, 3, 3, text, tr_subtitle, Subtitle transliteration, []]
@@ -42,11 +42,11 @@ pattern:
       - [1, 3, 12, 0, line, series_title, Series title, []]
       - [1, 2, 12, 3, line, series_enum, Series enumeration, []]
       - [1, 1, 12, 5, line, volume, Volume, []]
-      - [3, 3, 9, 0, text, notes, Note, []]
+      - [3, 3, 9, 0, text, notes, Note, [hint_split_notes]]
       - [1, 2, 15, 2, line, sales_code, Sale code, [clear, diagnostic_code]]
       - [1, 2, 15, 4, line, sale_dates, Date of auction, [clear, date, multi, fn_send_to_pub_year]]
-      - [3, 3, 9, 3, text, hol_notes, HOL notes, []]
-      - [1, 4, 16, 0, line, donation, Donor note, [diagnostic_donor]]
+      - [3, 3, 9, 3, text, hol_notes, HOL notes, [hint_item_policy]]
+      - [1, 4, 16, 0, line, donation, Donor note, [diagnostic_donor, snippet_donor_note]]
       - [1, 2, 16, 4, line, barcode, Barcode, [req, clear, unique, ignore, barcode]]
 
 mandatory_marc_fields:

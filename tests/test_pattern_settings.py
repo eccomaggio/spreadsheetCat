@@ -270,6 +270,10 @@ def test_centralized_trait_metadata_and_ignore_trait() -> None:
     assert is_known_trait("fill_ARTBL")
     assert is_known_trait("parent_library")
     assert is_known_trait("fn_send_year:custom_year")
+    assert is_known_trait("hint_item_policy")
+    assert is_known_trait("hint_split_notes")
+    assert is_known_trait("hint_correction")
+    assert is_known_trait("snippet_donor_note")
     assert not is_known_trait("unknown_trait")
 
     cols = Columns([[1, 1, 0, 0, "line", "barcode", "Barcode", ["ignore", "req"]]])

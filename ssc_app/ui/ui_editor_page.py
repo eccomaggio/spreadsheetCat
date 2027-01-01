@@ -24,6 +24,7 @@ from ssc_app.domain.models import (
 )
 from ssc_app.domain.validation import SPECIAL_FIELD_FUNCTIONS
 from ssc_app.ports.auth import UserProvider
+from ssc_app.ui.field_traits import HINT_SPECS, SNIPPET_SPECS
 
 MIN_GRID_COLUMNS = 1
 MAX_GRID_COLUMNS = 12
@@ -1578,6 +1579,18 @@ def register_ui_editor_page(
                             label="Target/arg (optional)"
                         ).props("dense outlined").classes("w-44")
 
+                    with ui.row().classes("w-full items-center gap-2"):
+                        tr_hints = ui.select(
+                            options=sorted(HINT_SPECS.keys()),
+                            multiple=True,
+                            label="Field hints (hint_...)",
+                        ).props("dense outlined use-chips options-dense").classes("flex-1")
+                        tr_snippets = ui.select(
+                            options=sorted(SNIPPET_SPECS.keys()),
+                            multiple=True,
+                            label="Field snippets (snippet_...)",
+                        ).props("dense outlined use-chips options-dense").classes("flex-1")
+
                     ui.separator()
                     ui.label("MARC Mapping (Optional)").classes(
                         "text-subtitle2 text-weight-bold"
@@ -1638,6 +1651,12 @@ def register_ui_editor_page(
                             new_traits.append(
                                 f"fn_{fn_name}:{fn_arg}" if fn_arg else f"fn_{fn_name}"
                             )
+
+                        if col.widget_type != "combo":
+                            for hint_key in tr_hints.value or []:
+                                new_traits.append(str(hint_key))
+                            for snippet_key in tr_snippets.value or []:
+                                new_traits.append(str(snippet_key))
 
                         new_traits.extend(inspector_extra_traits)
                         col.traits = tuple(new_traits)
@@ -1736,9 +1755,27 @@ def register_ui_editor_page(
                     tr_fns.set_value(fn_vals)
                     tr_fn_arg.set_value(fn_args[0] if fn_args else "")
 
-                    inspector_extra_traits = [
-                        t for t in traits if not is_known_trait(t)
-                    ] + unknown_fn_traits
+                    hint_vals = [t for t in traits if t in HINT_SPECS]
+                    unknown_hint_traits = [
+                        t for t in traits if t.startswith("hint_") and t not in HINT_SPECS
+                    ]
+                    snippet_vals = [t for t in traits if t in SNIPPET_SPECS]
+                    unknown_snippet_traits = [
+                        t
+                        for t in traits
+                        if t.startswith("snippet_") and t not in SNIPPET_SPECS
+                    ]
+                    tr_hints.set_value(hint_vals)
+                    tr_snippets.set_value(snippet_vals)
+                    tr_hints.visible = col.widget_type != "combo"
+                    tr_snippets.visible = col.widget_type != "combo"
+
+                    inspector_extra_traits = (
+                        [t for t in traits if not is_known_trait(t)]
+                        + unknown_fn_traits
+                        + unknown_hint_traits
+                        + unknown_snippet_traits
+                    )
 
                     tr_marc_field.set_value(
                         col.marc_field if col.marc_field in marc_options else ""
